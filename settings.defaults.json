@@ -37,7 +37,17 @@
         ],
         "id_contains": [
           "telegram"
-        ]
+        ],
+        "counter": {
+          "mode": "windows",
+          "window_title": "",
+          "window_class": "",
+          "folder": "",
+          "scope_class": "",
+          "badge_class": "counter",
+          "mute_class": "counter--mute",
+          "exclude_muted": true
+        }
       },
       {
         "id": "MAX",
@@ -50,7 +60,17 @@
         "hosts": [
           "web.max.ru"
         ],
-        "id_contains": []
+        "id_contains": [],
+        "counter": {
+          "mode": "uia_folder",
+          "window_title": "MAX",
+          "window_class": "Chrome_WidgetWin_1",
+          "folder": "Новые",
+          "scope_class": "folders",
+          "badge_class": "counter",
+          "mute_class": "counter--mute",
+          "exclude_muted": true
+        }
       },
       {
         "id": "eXpress",
@@ -65,11 +85,21 @@
         "hosts": [],
         "id_contains": [
           "express"
-        ]
+        ],
+        "counter": {
+          "mode": "windows",
+          "window_title": "",
+          "window_class": "",
+          "folder": "",
+          "scope_class": "",
+          "badge_class": "counter",
+          "mute_class": "counter--mute",
+          "exclude_muted": true
+        }
       }
     ]
   },
-  "schema_version": 4,
+  "schema_version": 5,
   "appearance": {
     "calendar": {
       "header": "NEXT MEETING",
@@ -113,8 +143,8 @@
         "label_size": 13,
         "count_size": 37,
         "status_size": 12,
-        "active_text": "Active alerts",
-        "empty_text": "No alerts"
+        "active_text": "Unread chats",
+        "empty_text": "No unread"
       },
       {
         "id": "eXpress",

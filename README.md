@@ -19,7 +19,7 @@ A Start menu shortcut is created in the current user's profile. Closing the dash
 
 ### Portable Windows build
 
-A Windows build workflow creates a ZIP containing a GUI executable and its supporting libraries. Download the ZIP from [Releases](https://github.com/IlyaKochetov/turing-lcd-notifications/releases) if a build has been published, extract it, and launch **Turing Dashboard.exe**. No separate Python or pip installation is needed for the bundled build. The release workflow tests the actual packaged LCD and COM imports before publishing. You can also build locally using `build-windows.ps1`.
+A Windows build workflow creates a ZIP containing a GUI executable and its supporting libraries. Download the ZIP from [Releases](https://github.com/IlyaKochetov/turing-lcd-notifications/releases) if a build has been published, extract it, and launch **Turing Dashboard.exe**. No separate Python or pip installation is needed for the bundled build. The release workflow tests the actual packaged LCD and COM imports, including UI Automation, before publishing. You can also build locally using `build-windows.ps1`.
 
 ## Configure entirely in the app
 
@@ -33,14 +33,22 @@ Open **Settings** from the tray or preview window.
 | Tiles | Add, edit, remove or reorder tiles; select any messenger or Inbox as source; up to four enabled; custom icons, text, colors, font sizes |
 | Meeting style | Calendar headings, empty state, warning thresholds, alert colors including tomorrow/later |
 
-The editor includes a live sample preview. Appearance and source mapping changes apply without restarting. Changing LCD or Outlook worker settings requires a restart. Existing v1–v3 source mappings and tile appearance migrate automatically.
+The editor includes a live sample preview. Appearance and source mapping changes apply without restarting. Changing LCD or Outlook worker settings requires a restart. Existing v1–v3 source mappings and tile appearance migrate automatically; MAX gets the direct folder preset if no counter mode has been chosen.
 
 The app saves local settings to `settings.json` in its own folder. It merges missing fields from defaults, so upgrading an existing source installation preserves custom settings and the virtual environment. The public defaults do not contain machine-specific web-app AUMIDs.
 
 ## Notification details
 
+### Direct unread counters (Windows UI Automation)
+
+The MAX Web preset uses **unread chats in the `Новые` folder**, rather than Windows toast history. It reads the named folder's accessible badge without a browser extension, remote debugging, messenger credentials or a background service. Existing MAX settings without a counter mode migrate to this preset; select your own folder under Settings → Messengers → Edit if necessary. Keep MAX Web open and accessible. The app searches a configured Windows application ID or window-title substring, then checks the folder and badge classes. A missing window, folder, ambiguous match or unreadable badge shows an unavailable state, not zero and not stale toast history. A present folder with no badge and a recognizable folder button means zero.
+
+The counter mode and UI Automation selectors are configurable per messenger. The optional **Unread messages in loaded chat list** mode uses class tokens for the chat-list and badge elements and can exclude muted badges. This mode counts only loaded rows, not necessarily every chat in the account. Folder counts cannot independently exclude muted chats; use a folder that matches the desired filter. The generic selectors are not yet verified for eXpress. The `diagnostics/` scripts assist with identifying accessibility elements. The Sources window shows direct counter connection status separately from Windows toast history. No message bodies or chat names are copied into logs.
+
+### Windows notification counters
+
 - Telegram Desktop and eXpress Desktop can use native Windows notifications. MAX can be installed from <https://web.max.ru/> as a web app. Allow notifications in each application. Enable personal chats and mentions, and mute ordinary group traffic as desired.
-- Windows Notification Listener access must be granted by the user. **Notification counts represent active Windows notifications, not the exact unread message count.** Existing active toasts count at startup and disappear when Windows removes them. Some applications leave toasts after their messages are read.
+- Windows Notification Listener access must be granted by the user. **Sources using Windows notification mode count active Windows notifications, not the exact unread message count.** Existing active toasts count at startup and disappear when Windows removes them. Some applications leave toasts after their messages are read.
 - If a site is represented only as a generic Chrome identity, it cannot be reliably mapped. Install a distinct web app and map its unique AUMID using Settings → Messengers → observed sources. Do not assign a generic browser ID to a messenger.
 - The Inbox tile uses the default classic Outlook Inbox's `UnReadItemCount` property, excluding subfolders. The calendar comes from the default Outlook calendar and includes recurring appointments.
 - Notification titles are off by default. When on, an application's first title field may include a sender, chat title or text preview. The dashboard does not store message bodies.

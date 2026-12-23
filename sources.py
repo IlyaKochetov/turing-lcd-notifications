@@ -39,6 +39,8 @@ class Toast:
 class AppState:
     count: int
     title: str = ""
+    status: str = "connected"
+    counter_text: str = ""
 
 
 @dataclass(frozen=True)
@@ -237,13 +239,13 @@ def toast_from_winrt(item: Any) -> Toast:
 
 
 def summarize(toasts: list[Toast], cfg: dict) -> NotificationState:
-    grouped: dict[str, list[Toast]] = {m["id"]: [] for m in cfg.get("messengers", [])}
+    grouped: dict[str, list[Toast]] = {m["id"]: [] for m in cfg.get("messengers", []) if m.get("counter",{}).get("mode","windows")=="windows"}
     unknown_browser = 0
     for t in toasts:
         app = identify(t, cfg)
-        if app:
+        if app in grouped:
             grouped[app].append(t)
-        elif browser_identity(t):
+        elif app is None and browser_identity(t):
             unknown_browser += 1
     state = {}
     for app, ts in grouped.items():

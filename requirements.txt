@@ -8,3 +8,4 @@ Pillow>=11
 numpy>=2
 pyserial>=3.5
 pystray>=0.19.5
+comtypes>=1.4.10

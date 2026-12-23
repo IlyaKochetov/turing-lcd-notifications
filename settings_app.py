@@ -12,7 +12,7 @@ from PIL import Image, ImageTk
 from render import ICON_STYLES, render
 from sources import AppState, CalendarState, Meeting, NotificationState
 from dashboard import validate_config
-from config_model import new_messenger, new_tile, INBOX_SOURCE, MAX_ENABLED_TILES, GENERIC_BROWSER_IDS, messenger_names
+from config_model import new_messenger, new_tile, INBOX_SOURCE, MAX_ENABLED_TILES, GENERIC_BROWSER_IDS, messenger_names, COUNTER_MODES, counter_defaults
 
 def split_values(text):
     return list(dict.fromkeys(v.strip() for v in re.split(r"[;\n]+",text) if v.strip()))
@@ -130,7 +130,7 @@ class SettingsWindow:
         names=messenger_names(self.base)
         if hasattr(self,'messenger_tree'):
             self._list_refresh(self.messenger_tree,self.base['notifications']['messengers'],
-                lambda m:(m['name'],len(m['app_ids']),len(m['hosts'])),selected_m)
+                lambda m:(m['name'], {'windows':'Windows','uia_folder':'Folder','uia_messages':'Chat list'}[m['counter']['mode']],len(m['app_ids'])),selected_m)
         if hasattr(self,'tile_tree'):
             self._list_refresh(self.tile_tree,self.base['appearance']['tiles'],
                 lambda t:('Yes' if t['enabled'] else 'No',t['label'],names.get(t['source'],'Outlook Inbox')),selected_t)
@@ -163,19 +163,41 @@ class SettingsWindow:
         fields={}
         for row,key,label in [(1,'app_names','Windows app names'),(2,'app_ids','Windows application IDs'),(3,'hosts','Website hostnames'),(4,'id_contains','Native ID contains (optional)')]:
             fields[key]=self._entry(f,row,label,'; '.join(item[key]))
-        ttk.Label(f,text='Separate entries with semicolons. Use exact app IDs where possible.\nShared browser IDs cannot identify an individual website.',wraplength=430).grid(row=5,column=0,columnspan=2,sticky='w',pady=6)
+        ttk.Label(f,text='Separate entries with semicolons. A shared browser ID cannot identify a website.',wraplength=430).grid(row=5,column=0,columnspan=2,sticky='w',pady=6)
+        counter=item['counter'];mode=self._entry(f,6,'Counter source',COUNTER_MODES[counter['mode']],tuple(COUNTER_MODES.values()))
+        uia=ttk.LabelFrame(f,text='Read accessibility counters',padding=7);uia.grid(row=7,column=0,columnspan=2,sticky='ew',pady=5);uia.columnconfigure(1,weight=1)
+        uivars={}
+        for row,key,label in [(0,'window_title','Window title contains'),(1,'window_class','Window class (optional)'),(2,'folder','Exact folder name'),(3,'scope_class','Container class token'),(4,'badge_class','Badge class token'),(5,'mute_class','Muted badge class token')]:
+            uivars[key]=self._entry(uia,row,label,counter[key])
+        uivars['exclude_muted']=self._entry(uia,6,'Exclude muted badges (chat-list mode only)',counter['exclude_muted'],kind=bool)
+        ttk.Label(uia,text='Folder mode counts unread chats in one folder. Chat-list mode counts only loaded rows. The window must remain open and accessible.',wraplength=420).grid(row=7,column=0,columnspan=2,sticky='w',pady=4)
+        def mode_changed(*_):
+            if mode.get()==COUNTER_MODES['windows']:uia.grid_remove()
+            else:uia.grid()
+        mode.trace_add('write',mode_changed);mode_changed()
         def save():
             item['name']=name.get().strip()
             for k,v in fields.items():item[k]=split_values(v.get())
+            previous_mode=item['counter']['mode'];new_mode=next(k for k,v in COUNTER_MODES.items() if v==mode.get())
+            item['counter']['mode']=new_mode
+            for k,v in uivars.items():item['counter'][k]=v.get()
             lst=self.base['notifications']['messengers'];previous=copy.deepcopy(lst)
             if original:lst[lst.index(original)]=item
             else:lst.append(item)
+            previous_tiles=copy.deepcopy(self.base['appearance']['tiles'])
+            if new_mode!=previous_mode:
+                for tile in self.base['appearance']['tiles']:
+                    if tile['source']!=item['id']:continue
+                    if tile['active_text'] in ('Active alerts','Unread chats','Loaded unread'):
+                        tile['active_text']={'windows':'Active alerts','uia_folder':'Unread chats','uia_messages':'Loaded unread'}[new_mode]
+                    if tile['empty_text'] in ('No alerts','No unread'):tile['empty_text']='No alerts' if new_mode=='windows' else 'No unread'
             try:self.collect()
             except Exception as exc:
                 self.base['notifications']['messengers']=previous
+                self.base['appearance']['tiles']=previous_tiles
                 messagebox.showerror('Invalid messenger',str(exc),parent=w);return
             w.destroy();self._refresh_lists(selected_m=item['id'])
-        self._dialog_buttons(w,f,6,save)
+        self._dialog_buttons(w,f,8,save)
 
     def _messengers_tab(self):
         t=self.tab('Messengers')
@@ -184,8 +206,8 @@ class SettingsWindow:
         self.check(t,2,'Show unmapped browser indicator',('notifications','show_unmapped_browser'))
         mapping=ttk.LabelFrame(t,text='Configured messengers',padding=6)
         mapping.grid(row=3,column=0,columnspan=2,sticky='nsew',pady=5);mapping.columnconfigure(0,weight=1)
-        self.messenger_tree=ttk.Treeview(mapping,columns=('name','ids','hosts'),show='headings',height=4,selectmode='browse')
-        for key,label,width in [('name','Name',155),('ids','App IDs',65),('hosts','Web hosts',70)]:
+        self.messenger_tree=ttk.Treeview(mapping,columns=('name','mode','ids'),show='headings',height=4,selectmode='browse')
+        for key,label,width in [('name','Name',135),('mode','Counter',100),('ids','App IDs',65)]:
             self.messenger_tree.heading(key,text=label);self.messenger_tree.column(key,width=width)
         self.messenger_tree.grid(row=0,column=0,sticky='nsew')
         def selected():return self._list_selected(self.messenger_tree,self.base['notifications']['messengers'])

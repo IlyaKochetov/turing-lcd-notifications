@@ -22,7 +22,7 @@ RESOURCE_ROOT = Path(getattr(sys,"_MEIPASS",ROOT))
 
 
 from config_model import (deep_merge, migrate_config, normalize_host, INBOX_SOURCE,
-                          GENERIC_BROWSER_IDS, MAX_ENABLED_TILES)
+                          GENERIC_BROWSER_IDS, MAX_ENABLED_TILES, COUNTER_MODES, counter_defaults)
 
 
 def read_config(path: Path):
@@ -67,6 +67,15 @@ def validate_config(cfg):
                 raise ValueError(f"{name}: {field} must contain text entries")
             messenger[field]=list(dict.fromkeys(v.strip() for v in values if v.strip()))
         messenger['hosts']=list(dict.fromkeys(normalize_host(v) for v in messenger['hosts']))
+        counter=messenger.setdefault('counter',counter_defaults())
+        if counter.get('mode') not in COUNTER_MODES:raise ValueError(f"{name}: invalid counter mode")
+        for field in ('window_title','window_class','folder','scope_class','badge_class','mute_class'):
+            counter[field]=str(counter.get(field,'')).strip()
+        if counter['mode']!='windows':
+            if not (counter['window_title'] or messenger['app_ids']):raise ValueError(f"{name}: supply a window title or application ID for accessibility")
+            if not counter['scope_class'] or not counter['badge_class']:raise ValueError(f"{name}: supply the scope and badge class tokens")
+            if counter['mode']=='uia_folder' and not counter['folder']:raise ValueError(f"{name}: supply the exact folder name")
+
         for value in messenger['app_ids']:
             aid=value.casefold()
             if aid in GENERIC_BROWSER_IDS:raise ValueError("Do not map a shared generic browser ID. Select a distinct web-app AUMID.")
@@ -205,8 +214,10 @@ class Preview:
 
 
 async def run(cfg, output):
+    from uia_reader import UIAWorker, merge_accessibility
     worker=CalendarWorker(cfg["outlook"])
-    worker.start()
+    uia=UIAWorker(cfg["notifications"])
+    worker.start();uia.start()
     state=unavailable("starting")
     listener=Listener()
 
@@ -228,13 +239,13 @@ async def run(cfg, output):
     task=asyncio.create_task(notification_loop())
     try:
         while not getattr(output,"closed",False):
-            frame=render(datetime.now(),worker.get(),state,cfg)
+            frame=render(datetime.now(),worker.get(),merge_accessibility(state,cfg["notifications"],uia.states()),cfg)
             output.show(frame)
             await asyncio.sleep(.25)
     finally:
         task.cancel()
         await asyncio.gather(task,return_exceptions=True)
-        worker.close()
+        worker.close();uia.close()
         if isinstance(output,LCD):
             try:output.show(render_stopped(datetime.now()))
             except Exception as exc:print("LCD shutdown:",error_id(exc),flush=True)

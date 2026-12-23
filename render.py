@@ -184,18 +184,25 @@ def render(now,cal:CalendarState,ns:NotificationState,config=None):
                 ("Connecting…",MUTED) if cal.status=="starting" else ("Calendar unavailable",ORANGE)))
         txt(d,(31,108),text,25,colour,True,max_width=420)
 
+    modes={m["id"]:m.get("counter",{}).get("mode","windows") for m in ncfg.get("messengers",[])}
     visible=[tile for tile in acfg["tiles"] if tile["enabled"]]
+    health=[]
     for tile,x,x1 in tile_layout(visible):
         source=tile["source"]
+        custom_counter="";unavailable_text="Unavailable"
         if source==INBOX_SOURCE:
             connected=cal.inbox_status=="connected" and cal.inbox_unread is not None
             count=cal.inbox_unread or 0
             title=""
         else:
             state=ns.apps.get(source)
-            connected=ns.status=="connected" and state is not None
+            direct=modes.get(source,'windows')!='windows'
+            connected=state is not None and state.status=='connected' and (direct or ns.status=='connected')
             count=state.count if state else 0
             title=state.title if state else ""
+            custom_counter=state.counter_text if state else ""
+            if direct and not connected:unavailable_text="App unavailable"
+        health.append(connected)
         active=connected and count>0
         colour=tile["accent"] if active else DIM
         d.rounded_rectangle((x,176,x1,283),radius=10,fill=PANEL)
@@ -206,13 +213,13 @@ def render(now,cal:CalendarState,ns:NotificationState,config=None):
             draw_tile_icon(im,d,tile,x+16 if label_visible else (x+x1)//2,195,colour,active)
         if label_visible:
             txt(d,(start,195),tile["label"],int(tile["label_size"]),FG if active else MUTED,True,anchor="lm",max_width=max(4,x1-start-4))
-        counter=("999+" if count>999 else str(count)) if connected else "—"
+        counter=(custom_counter or ("999+" if count>999 else str(count))) if connected else "—"
         size=int(tile["count_size"])
         txt(d,((x+x1)//2,209),counter,min(size,32) if len(counter)>3 else size,colour,True,anchor="mt",max_width=x1-x-8)
-        label=title or (tile["active_text"] if count else tile["empty_text"]) if connected else "Unavailable"
+        label=title or (tile["active_text"] if count else tile["empty_text"]) if connected else unavailable_text
         if tile["show_status"]:
             txt(d,((x+x1)//2,260),label,int(tile["status_size"]),MUTED,anchor="mt",max_width=x1-x-8)
-    good=cal.status in ("connected","disabled") and cal.inbox_status in ("connected","disabled") and ns.status=="connected"
+    good=cal.status in ("connected","disabled") and cal.inbox_status in ("connected","disabled") and all(health)
     status="Monitoring" if good else ("Connecting" if ns.status=="starting" or cal.status=="starting" else "Check connection")
     d.ellipse((17,302,24,309),fill=GREEN if good else ORANGE)
     txt(d,(31,298),status,13,MUTED)

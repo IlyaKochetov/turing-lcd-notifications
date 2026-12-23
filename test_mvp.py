@@ -15,13 +15,15 @@ from lcd_worker import LCDWorker
 from settings_app import split_values
 from config_model import new_messenger, new_tile, INBOX_SOURCE
 from win_helpers import error_id
+from uia_reader import badge_count, folder_count, sum_badges, Count, CounterUnavailable, merge_accessibility, UIAWorker
 
 def entry(entries, key):
     return next(e for e in entries if e["id"]==key)
 
 class MVPTests(unittest.TestCase):
     def setUp(self):
-        self.cfg = read_config(Path(__file__).with_name("settings.json"))["notifications"]
+        self.cfg = read_config(Path(__file__).with_name("does-not-exist.json"))["notifications"]
+        for m in self.cfg["messengers"]:m["counter"]["mode"]="windows"
         entry(self.cfg["messengers"],"eXpress")["hosts"] = ["express.example.com"]
 
     def test_native(self):
@@ -144,7 +146,7 @@ class MVPTests(unittest.TestCase):
     def test_public_defaults_and_mapping(self):
         cfg=read_config(Path(__file__).with_name("does-not-exist.json"))
         self.assertEqual(entry(cfg["notifications"]["messengers"],"MAX")["app_ids"],[])
-        self.assertEqual(cfg["schema_version"],4)
+        self.assertEqual(cfg["schema_version"],5)
         self.assertEqual(split_values("A; B; A\nC"),["A","B","C"])
         entry(cfg["notifications"]["messengers"],"MAX")["app_ids"]=["Chrome"]
         with self.assertRaises(ValueError):validate_config(cfg)
@@ -153,6 +155,7 @@ class MVPTests(unittest.TestCase):
         cfg=read_config(Path(__file__).with_name("does-not-exist.json"))
         now=datetime(2026,1,1,14,48)
         cal=CalendarState("connected",(),9,"connected")
+        entry(cfg["notifications"]["messengers"],"MAX")["counter"]["mode"]="windows"
         ns=summarize([Toast("MAX","Max","1",())],cfg["notifications"])
         entry(cfg["appearance"]["tiles"],"Telegram")["enabled"]=False
         entry(cfg["appearance"]["tiles"],"eXpress")["enabled"]=False
@@ -235,6 +238,43 @@ class MVPTests(unittest.TestCase):
         frame=render(now,CalendarState('connected',(Meeting(now+timedelta(minutes=10),'Tomorrow'),),0,'connected'),summarize([],self.cfg))
         self.assertEqual(frame.getpixel((17,100)),(156,174,192))
         self.assertEqual(frame.getpixel((23,135)),(27,38,52))
+
+    def test_uia_folder_one_not_two_or_stale_toasts(self):
+        cfg=read_config(Path(__file__).with_name('does-not-exist.json'))
+        maxcfg=entry(cfg['notifications']['messengers'],'MAX')
+        self.assertEqual(maxcfg['counter']['mode'],'uia_folder')
+        rule=maxcfg['counter']
+        self.assertEqual(folder_count([('counter svelte-174ybgs','1 unread chat')],['Новые 1 unread chat'],rule),Count(1))
+        self.assertEqual(folder_count([],['Новые'],rule),Count(0))
+        with self.assertRaises(CounterUnavailable):folder_count([],['Новые 1 unread chat'],rule)
+        state=summarize([Toast('MAX','MAX','1',())]*6,cfg['notifications'])
+        self.assertNotIn('MAX',state.apps)
+        live=merge_accessibility(state,cfg['notifications'],{'MAX':AppState(1)})
+        self.assertEqual(live.apps['MAX'].count,1)
+        self.assertEqual(merge_accessibility(state,cfg['notifications'],{}).apps['MAX'].status,'waiting for app')
+        self.assertEqual(merge_accessibility(unavailable('error'),cfg['notifications'],{'MAX':AppState(0)}).apps['MAX'].status,'connected')
+
+    def test_uia_badge_parser_mute_and_class(self):
+        cfg=read_config(Path(__file__).with_name('does-not-exist.json'))
+        rule=entry(cfg['notifications']['messengers'],'MAX')['counter']
+        self.assertEqual(badge_count('2 новых сообщения'),Count(2))
+        self.assertEqual(badge_count('99+ unread chats'),Count(99,True))
+        with self.assertRaises(CounterUnavailable):badge_count('2 15')
+        self.assertEqual(sum_badges([('counter counter--mute svelte','2 unread'),('counter svelte','3 unread'),('time','18:51')],rule),Count(3))
+        rule['exclude_muted']=False
+        self.assertEqual(sum_badges([('counter counter--mute svelte','2 unread'),('counter svelte','3 unread')],rule),Count(5))
+
+    def test_accessibility_sample_expiry_and_config_change(self):
+        cfg=read_config(Path(__file__).with_name('does-not-exist.json'))['notifications']
+        source=entry(cfg['messengers'],'MAX');clock=[100.]
+        worker=UIAWorker(cfg,clock=lambda:clock[0])
+        worker._publish(source,worker.version,AppState(1))
+        self.assertEqual(worker.states()['MAX'].count,1)
+        clock[0]+=16;self.assertEqual(worker.states(),{})
+        worker._publish(source,worker.version,AppState(2))
+        cfg['poll_seconds']=3;worker.configure(cfg)
+        self.assertEqual(worker.states(),{})
+        worker._publish(source,0,AppState(2));self.assertEqual(worker.states(),{})
 
     def test_dependency_probe(self):
         import importlib.util

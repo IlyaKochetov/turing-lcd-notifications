@@ -23,6 +23,7 @@ from lcd_worker import LCDWorker
 from render import render, render_stopped
 from sources import CalendarWorker, Listener, identity_rows, summarize, unavailable
 from win_helpers import error_id
+from uia_reader import UIAWorker, merge_accessibility
 
 CONFIG=ROOT/"settings.json"
 LOG=ROOT/"dashboard.log"
@@ -99,6 +100,7 @@ class TrayApplication:
         self.worker=CalendarWorker(cfg["outlook"])
         self.lcd=LCDWorker(cfg["lcd"])
         self.listener=Listener()
+        self.uia=UIAWorker(cfg["notifications"])
         self.icon_active=False
         self.tooltip=""
         self.identity_window=None
@@ -151,7 +153,15 @@ class TrayApplication:
     def _refresh_identity(self):
         if self.identity_text is None or not self.identity_text.winfo_exists():
             return
-        lines=[f"Status: {self.state.status}"]
+        lines=[f"Windows notifications: {self.state.status}"]
+        states=self.uia.states()
+        for source in self.cfg['notifications']['messengers']:
+            if source['counter']['mode']!='windows':
+                state=states.get(source['id'])
+                status=state.status if state else 'waiting for app'
+                value=f" | {state.counter_text or state.count}" if state and state.status=='connected' else ''
+                lines.append(f"Accessibility: {source['name']} | {status}{value}")
+        lines.append('Windows toast history (independent of accessibility counts):')
         for source,name,aid,count in self.rows:
             lines.append(f"{count:3} | {source} | {name or '(unknown)'} | {aid or '(unknown)'}")
         self.identity_text.config(state="normal")
@@ -168,6 +178,7 @@ class TrayApplication:
             old=self.cfg
             save_config(cfg)
             self.cfg=cfg
+            self.uia.configure(cfg["notifications"])
             # The renderer and notification loop read the new configuration on
             # each iteration. Only connection/Outlook worker settings need restart.
             worker_keys=('enabled','lookahead_hours','refresh_seconds','inbox_refresh_seconds','show_subject')
@@ -217,13 +228,15 @@ class TrayApplication:
     async def run(self):
         self.worker.start()
         self.lcd.start()
+        self.uia.start()
         task=asyncio.create_task(self.notifications())
         try:
             while not self.stopping:
                 self.actions_pending()
                 if self.stopping: break
                 cal=self.worker.get(); now=datetime.now()
-                frame=render(now,cal,self.state,self.cfg)
+                live=merge_accessibility(self.state,self.cfg["notifications"],self.uia.states())
+                frame=render(now,cal,live,self.cfg)
                 self.lcd.submit(frame)
                 # The desktop preview only paints while visible; hidden tray operation
                 # does not need to transfer a new desktop PhotoImage.
@@ -232,9 +245,9 @@ class TrayApplication:
                     self.image_label.configure(image=self.photo,width=480,height=320)
                     unread="–" if cal.inbox_unread is None else str(cal.inbox_unread)
                     self.status.configure(text=f"LCD: {self.lcd.get_status()}  |  Outlook: {cal.status}  |  Inbox: {unread}  |  Notifications: {self.state.status}")
-                total=sum(x.count for x in self.state.apps.values())
+                total=sum(x.count for x in live.apps.values() if x.status=="connected")
                 active=bool(total or cal.inbox_unread)
-                tooltip=f"Turing Dashboard | {total} alerts | Inbox {cal.inbox_unread if cal.inbox_unread is not None else '–'}"
+                tooltip=f"Turing Dashboard | {total} items | Inbox {cal.inbox_unread if cal.inbox_unread is not None else '–'}"
                 if active!=self.icon_active:
                     self.tray.icon=make_icon(active);self.icon_active=active
                 if tooltip!=self.tooltip:
@@ -247,6 +260,7 @@ class TrayApplication:
             task.cancel()
             await asyncio.gather(task,return_exceptions=True)
             self.worker.close()
+            self.uia.close()
             self.lcd.close(render_stopped(datetime.now()))
             try:self.tray.stop()
             except Exception:pass
@@ -263,7 +277,7 @@ def package_self_test(report):
     modules=['library.lcd.lcd_comm','library.lcd.lcd_comm_rev_a','library.lcd.lcd_comm_rev_b',
              'library.lcd.lcd_comm_rev_c','library.lcd.lcd_comm_rev_d','library.lcd.serialize',
              'serial.tools.list_ports','numpy','pythoncom','pywintypes','win32timezone',
-             'win32com.client','win32com.client.dynamic','winrt.runtime',
+             'win32com.client','win32com.client.dynamic','win32com.propsys.propsys','comtypes','winrt.runtime',
              'winrt.windows.ui.notifications.management','winrt.windows.ui.notifications',
              'winrt.windows.applicationmodel','winrt.windows.foundation.collections']
     results={}
@@ -286,6 +300,15 @@ def package_self_test(report):
         cfg=read_config(ROOT/'__self_test_nonexistent__.json')
         results['default config']='PASS'
     except Exception:results['default config']=traceback.format_exc()
+    try:
+        from uia_reader import WindowsUIA
+        reader=WindowsUIA()
+        desktop=reader.automation.GetRootElement()
+        assert desktop
+        reader.condition(reader.lib.UIA_NamePropertyId,'Turing self-test')
+        results['Windows UI Automation']='PASS'
+        desktop=None;reader=None
+    except Exception:results['Windows UI Automation']=traceback.format_exc()
     root=None
     try:
         root=tk.Tk();root.withdraw()
