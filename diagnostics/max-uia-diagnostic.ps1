@@ -61,8 +61,8 @@ foreach ($node in $nodes) {
         $name = [string]$node.Cached.Name
         $number = $null; $kind = $null
         if ($name -match '^\s*(\d{1,5}\+?)\s*$') { $number = $Matches[1]; $kind = 'numeric' }
-        elseif ($name -match '(?i)(\d{1,5})\s*(?:unread|непрочитанн\w*)') { $number = $Matches[1]; $kind = 'unread-label' }
-        elseif ($name -match '(?i)(?:unread|непрочитанн\w*)\s*[:=]?\s*(\d{1,5})') { $number = $Matches[1]; $kind = 'unread-label' }
+        elseif ($name -match '(?i)(\d{1,5})\s*(?:unread|\u043d\u0435\u043f\u0440\u043e\u0447\u0438\u0442\u0430\u043d\u043d\w*)') { $number = $Matches[1]; $kind = 'unread-label' }
+        elseif ($name -match '(?i)(?:unread|\u043d\u0435\u043f\u0440\u043e\u0447\u0438\u0442\u0430\u043d\u043d\w*)\s*[:=]?\s*(\d{1,5})') { $number = $Matches[1]; $kind = 'unread-label' }
         if ($null -ne $number) {
             $results++
             if ($results -le 80) {
