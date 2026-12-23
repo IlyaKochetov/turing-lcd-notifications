@@ -1,0 +1,73 @@
+# Turing LCD Notifications
+
+A local Windows tray dashboard for a 3.5-inch Turing Smart Screen (480 × 320 landscape).
+
+It displays your next Outlook calendar appointment, actual unread Inbox count, and active Telegram, MAX and eXpress desktop/web notifications. No messenger API keys, bots, cloud services or message-body storage are required.
+
+![Example dashboard](demo.png)
+
+## Install on Windows
+
+### Source launcher (Python 3.11+)
+
+1. Download the source ZIP, extract into a writable folder.
+2. Double-click **Turing Dashboard.pyw**. If Windows has not associated the .pyw extension with Python, open it with Python's windowed launcher, or run `pyw "Turing Dashboard.pyw"`.
+3. If dependencies are missing, the setup window lists the requirements, installed versions and planned changes. Click **Install and launch** to approve installation; pip output is visible in real time. If the requirements are already satisfied, the app opens directly.
+4. Close the original Turing hardware-monitoring software before connecting to the LCD. Use the tray icon for Settings, live preview, source mapping, reconnect, autostart, and Exit.
+
+A Start menu shortcut is created in the current user's profile. Closing the dashboard window hides it to the tray. Autostart is opt-in.
+
+### Portable Windows build
+
+A Windows build workflow creates a ZIP containing a GUI executable and its supporting libraries. Download the ZIP from [Releases](https://github.com/IlyaKochetov/turing-lcd-notifications/releases) if a build has been published, extract it, and launch **Turing Dashboard.exe**. No separate Python or pip installation is needed for the bundled build. You can also build locally using `build-windows.ps1`.
+
+## Configure entirely in the app
+
+Open **Settings** from the tray or preview window.
+
+| Tab | Controls |
+| --- | --- |
+| LCD | Hardware revision, COM port, orientation, brightness, physical LCD enable, reset |
+| Outlook | Calendar and Inbox, polling, subject privacy, all meeting warning thresholds |
+| Messengers | Polling, app names, AUMIDs, eXpress hostname, mapping observed Windows notification sources |
+| Tiles | Enable/disable tiles, labels, built-in or local custom icons, colors, active/empty status text, individual font sizes |
+| Meeting style | Calendar headings, empty state, alert colors |
+
+The editor includes a live sample preview. Appearance and source mapping changes apply without restarting. Changing LCD or Outlook worker settings requires a restart.
+
+The app saves local settings to `settings.json` in its own folder. It merges missing fields from defaults, so upgrading an existing source installation preserves custom settings and the virtual environment. The public defaults do not contain machine-specific web-app AUMIDs.
+
+## Notification details
+
+- Telegram Desktop and eXpress Desktop can use native Windows notifications. MAX can be installed from <https://web.max.ru/> as a web app. Allow notifications in each application. Enable personal chats and mentions, and mute ordinary group traffic as desired.
+- Windows Notification Listener access must be granted by the user. **Notification counts represent active Windows notifications, not the exact unread message count.** Existing active toasts count at startup and disappear when Windows removes them. Some applications leave toasts after their messages are read.
+- If a site is represented only as a generic Chrome identity, it cannot be reliably mapped. Install a distinct web app and map its unique AUMID using Settings → Messengers → observed sources. Do not assign a generic browser ID to a messenger.
+- The Inbox tile uses the default classic Outlook Inbox's `UnReadItemCount` property, excluding subfolders. The calendar comes from the default Outlook calendar and includes recurring appointments.
+- Notification titles are off by default. When on, an application's first title field may include a sender, chat title or text preview. The dashboard does not store message bodies.
+
+Default meeting warnings: orange at 30 minutes, red at 15 minutes, solid red panel with seconds countdown at 1 minute. No flashing. Messenger polling is 1 second, Inbox polling is 3 seconds, calendar polling is 30 seconds.
+
+## LCD and performance
+
+Default: HW revision A, automatic COM detection, landscape, brightness 25%. Confirm your revision against the [hardware guide](https://github.com/mathoudebine/turing-smart-screen-python/wiki/Hardware-revisions). Revision A is the common USBMONITOR_3_5.
+
+The LCD writer is separate from the UI and notification collector. It sends only exact changed-pixel rectangles; during slow USB writes intermediate render frames are replaced by the latest available frame. First full-screen refresh can take several seconds. The LCD must not be used by another process.
+
+## Troubleshooting
+
+Use the tray **Notification sources** or **Reconnect LCD**. Logs are local `dashboard.log` and `setup.log`.
+
+With the source version after setup:
+
+```powershell
+.\.venv\Scripts\python.exe dashboard.py --identify
+.\.venv\Scripts\python.exe dashboard.py --ports
+.\.venv\Scripts\python.exe dashboard.py --demo
+.\.venv\Scripts\python.exe -m unittest -v test_mvp
+```
+
+## Privacy and license
+
+The app is read-only and local. No messages or email are sent, deleted or marked read. No local settings, private custom icons or logs belong in this repository.
+
+The bundled LCD communication modules are a minimal unmodified subset of [mathoudebine/turing-smart-screen-python](https://github.com/mathoudebine/turing-smart-screen-python), commit `36ebc0a87729d7142bde2d3147e6fad5414bd75f`, distributed under GPL-3.0-or-later. The full license is in `LICENSE` and `vendor/LICENSE`. The dashboard is also GPL-3.0-or-later.
