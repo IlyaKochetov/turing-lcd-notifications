@@ -1,0 +1,123 @@
+{
+  "lcd": {
+    "revision": "A",
+    "com_port": "AUTO",
+    "orientation": "LANDSCAPE",
+    "brightness": 25,
+    "reset_on_start": false,
+    "enabled": true
+  },
+  "outlook": {
+    "enabled": true,
+    "show_subject": true,
+    "lookahead_hours": 48,
+    "refresh_seconds": 30,
+    "inbox_refresh_seconds": 3,
+    "warning_minutes": 30,
+    "red_minutes": 15,
+    "critical_minutes": 1
+  },
+  "notifications": {
+    "poll_seconds": 1,
+    "express_host": "",
+    "show_notification_titles": false,
+    "app_ids": {
+      "Telegram": [
+        "Telegram.TelegramDesktop"
+      ],
+      "MAX": [],
+      "eXpress": [
+        "ru.unlimitedtech.express.desktop"
+      ]
+    },
+    "app_names": {
+      "Telegram": [
+        "Telegram",
+        "Telegram Desktop"
+      ],
+      "MAX": [
+        "MAX",
+        "MAX Web"
+      ],
+      "eXpress": [
+        "eXpress",
+        "eXpress Desktop"
+      ]
+    },
+    "show_unmapped_browser": false
+  },
+  "schema_version": 3,
+  "appearance": {
+    "calendar": {
+      "header": "NEXT MEETING",
+      "critical_header": "MEETING STARTING",
+      "empty_text": "No upcoming meetings",
+      "normal_color": "#3DDBAA",
+      "warning_color": "#FFB04B",
+      "red_color": "#FF6369",
+      "critical_background": "#A51F30"
+    },
+    "tiles": {
+      "Telegram": {
+        "enabled": true,
+        "label": "Telegram",
+        "icon": "Telegram",
+        "icon_file": "",
+        "accent": "#41C2F3",
+        "show_icon": true,
+        "show_label": true,
+        "show_status": true,
+        "label_size": 13,
+        "count_size": 37,
+        "status_size": 12,
+        "active_text": "Active alerts",
+        "empty_text": "No alerts"
+      },
+      "MAX": {
+        "enabled": true,
+        "label": "MAX",
+        "icon": "MAX",
+        "icon_file": "",
+        "accent": "#A9A1FF",
+        "show_icon": true,
+        "show_label": true,
+        "show_status": true,
+        "label_size": 13,
+        "count_size": 37,
+        "status_size": 12,
+        "active_text": "Active alerts",
+        "empty_text": "No alerts"
+      },
+      "eXpress": {
+        "enabled": true,
+        "label": "eXpress",
+        "icon": "eXpress",
+        "icon_file": "",
+        "accent": "#44D9AA",
+        "show_icon": true,
+        "show_label": true,
+        "show_status": true,
+        "label_size": 13,
+        "count_size": 37,
+        "status_size": 12,
+        "active_text": "Active alerts",
+        "empty_text": "No alerts"
+      },
+      "Inbox": {
+        "enabled": true,
+        "label": "Inbox",
+        "icon": "Inbox",
+        "icon_file": "",
+        "accent": "#73A9FF",
+        "show_icon": true,
+        "show_label": true,
+        "show_status": true,
+        "label_size": 13,
+        "count_size": 37,
+        "status_size": 12,
+        "active_text": "Unread mail",
+        "empty_text": "No unread"
+      }
+    }
+  }
+}

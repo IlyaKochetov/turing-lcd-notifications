@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.log
+settings.json
+settings.tmp
+settings.*.tmp
+user-icons/
+*.bak
+.DS_Store
+build/
+dist/
+*.spec
+turing-dashboard-windows-*.zip

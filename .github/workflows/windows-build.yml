@@ -1,0 +1,49 @@
+name: Windows portable build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install build dependencies
+        run: python -m pip install -r requirements.txt pyinstaller
+      - name: Run unit tests
+        run: python -m unittest -v test_mvp
+      - name: Package portable GUI
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --windowed --onedir --name 'Turing Dashboard' --icon dashboard.ico --add-data 'settings.defaults.json;.' --add-data 'dashboard.ico;.' --add-data 'vendor;vendor' --add-data 'LICENSE;.' --collect-all winrt --hidden-import winrt.windows.ui.notifications.management --hidden-import winrt.windows.ui.notifications --hidden-import winrt.windows.applicationmodel --hidden-import winrt.windows.foundation.collections --hidden-import win32com.client --hidden-import pythoncom --hidden-import pystray._win32 --hidden-import serial --hidden-import serial.tools.list_ports --hidden-import numpy tray_app.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item README.md 'dist/Turing Dashboard/README.md'
+          $version = (Get-Content VERSION -Raw).Trim()
+          Compress-Archive -Path 'dist/Turing Dashboard' -DestinationPath "turing-dashboard-windows-$version.zip"
+          "version=$version" >> $env:GITHUB_ENV
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: turing-dashboard-windows
+          path: turing-dashboard-windows-*.zip
+      - name: Publish new version
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v$env:version"
+          gh release view $tag --repo "$env:GITHUB_REPOSITORY" *> $null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release already exists; existing assets left unchanged."
+            exit 0
+          }
+          gh release create $tag "turing-dashboard-windows-$env:version.zip" --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --title "Turing Dashboard $env:version" --generate-notes

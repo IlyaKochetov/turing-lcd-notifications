@@ -1,0 +1,183 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+import unittest
+import tempfile
+import json
+import time
+import threading
+from datetime import datetime, timedelta
+from pathlib import Path
+from unittest.mock import Mock, patch
+from PIL import Image, ImageChops
+from sources import APPS, AppState, CalendarState, Meeting, Toast, identify, summarize, unavailable, read_inbox
+from render import render, SIZE, meeting_level, countdown_text, tile_layout, REGIONS, TILES
+from dashboard import LCD, read_config, validate_config
+from lcd_worker import LCDWorker
+from settings_app import split_values
+
+class MVPTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg = read_config(Path(__file__).with_name("settings.json"))["notifications"]
+        self.cfg["express_host"] = "express.example.com"
+
+    def test_native(self):
+        self.assertEqual(identify(Toast("Telegram Desktop","Telegram.TelegramDesktop","1",()),self.cfg),"Telegram")
+
+    def test_web_origins(self):
+        self.assertEqual(identify(Toast("Google Chrome","Chrome", "1",("sender","hidden","https://web.max.ru")),self.cfg),"MAX")
+        self.assertEqual(identify(Toast("Google Chrome","Chrome", "1",("express.example.com",)),self.cfg),"eXpress")
+
+    def test_unknown_browser(self):
+        t = Toast("Google Chrome","Chrome","1",("a message mentioning web.max.ru",))
+        self.assertIsNone(identify(t,self.cfg))
+        self.assertEqual(summarize([t],self.cfg).unknown_browser,1)
+
+    def test_explicit_and_conflict(self):
+        self.cfg["app_ids"]["MAX"]=["specific-AUMID"]
+        t=Toast("Chrome","specific-AUMID","1",())
+        self.assertEqual(identify(t,self.cfg),"MAX")
+        self.cfg["app_ids"]["eXpress"]=["specific-AUMID"]
+        self.assertIsNone(identify(t,self.cfg))
+
+    def test_no_message_text_default(self):
+        t=Toast("MAX","Max","1",("Private sender or text","private message"))
+        state=summarize([t,t],self.cfg)
+        self.assertEqual(state.apps["MAX"],AppState(2))
+        self.assertEqual(summarize([],self.cfg).apps["MAX"],AppState(0))
+        self.cfg["show_notification_titles"]=True
+        self.assertEqual(summarize([t],self.cfg).apps["MAX"].title,"Private sender or text")
+
+    def test_render_and_partial_update(self):
+        now=datetime(2026,12,23,14,48)
+        cal=CalendarState("connected",(Meeting(now+timedelta(minutes=12),"Длинное русское название встречи " * 8),),12,"connected")
+        first=render(now,cal,summarize([],self.cfg))
+        second=render(now,cal,summarize([Toast("MAX","MAX","1",())],self.cfg))
+        self.assertEqual(first.size,SIZE)
+        self.assertIsNotNone(ImageChops.difference(first,second).getbbox())
+        lcd=LCD.__new__(LCD)
+        lcd.device=Mock()
+        lcd.last=None
+        lcd.show(first); lcd.show(first); lcd.show(second)
+        self.assertEqual(lcd.device.DisplayPILImage.call_count,2)
+        args=lcd.device.DisplayPILImage.call_args
+        box=ImageChops.difference(first,second).getbbox()
+        self.assertEqual(args.kwargs,{"x":box[0],"y":box[1]})
+        self.assertEqual(args.args[0].size,(box[2]-box[0],box[3]-box[1]))
+        self.assertLess(args.args[0].width,115)
+        self.assertLess(args.args[0].height,121)
+        # Reconstruct the changed frame with the exact transmitted rectangle.
+        copy=first.copy()
+        copy.paste(args.args[0], (args.kwargs["x"],args.kwargs["y"]))
+        self.assertIsNone(ImageChops.difference(copy,second).getbbox())
+        failed=render(now,CalendarState("error"),unavailable("error"))
+        self.assertEqual(failed.size,SIZE)
+
+    def test_inbox_reads_default_folder(self):
+        ns=Mock()
+        ns.GetDefaultFolder.return_value.UnReadItemCount=17
+        self.assertEqual(read_inbox(ns),17)
+        ns.GetDefaultFolder.assert_called_once_with(6)
+
+    def test_thresholds(self):
+        cfg={"warning_minutes":30,"red_minutes":15,"critical_minutes":1}
+        self.assertEqual(meeting_level(1801,cfg),"normal")
+        self.assertEqual(meeting_level(1800,cfg),"orange")
+        self.assertEqual(meeting_level(900,cfg),"red")
+        self.assertEqual(meeting_level(60,cfg),"critical")
+        self.assertEqual(countdown_text(59,True),"In 0:59")
+
+    def test_upgrade_config(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/"settings.json"
+            path.write_text(json.dumps({"lcd":{"com_port":"COM9"},"notifications":{"poll_seconds":2,"app_ids":{"MAX":["my-ID"]}}}))
+            cfg=read_config(path)
+            self.assertEqual(cfg["lcd"]["com_port"],"COM9")
+            self.assertEqual(cfg["notifications"]["app_ids"]["MAX"],["my-ID"])
+            self.assertEqual(cfg["notifications"]["poll_seconds"],1)
+            self.assertEqual(cfg["outlook"]["warning_minutes"],30)
+            self.assertEqual(cfg["outlook"]["inbox_refresh_seconds"],3)
+
+    def test_inbox_and_meeting_render(self):
+        now=datetime(2026,12,23,14,48)
+        ns=summarize([],self.cfg)
+        normal=render(now,CalendarState("connected",(Meeting(now+timedelta(minutes=31),"Meeting"),),12,"connected"),ns)
+        critical=render(now,CalendarState("connected",(Meeting(now+timedelta(seconds=30),"Meeting"),),12,"connected"),ns)
+        self.assertNotEqual(normal.getpixel((23,135)),critical.getpixel((23,135)))
+        self.assertEqual(critical.getpixel((23,135)),(165,31,48))
+        unread0=render(now,CalendarState("connected",(),0,"connected"),ns)
+        unread12=render(now,CalendarState("connected",(),12,"connected"),ns)
+        box=ImageChops.difference(unread0,unread12).getbbox()
+        self.assertGreaterEqual(box[0],359)
+        self.assertLessEqual(box[2],467)
+
+    def test_writer_keeps_latest_frame(self):
+        began=threading.Event()
+        release=threading.Event()
+        written=[]
+        class FakeLCD:
+            def __init__(self,cfg): pass
+            def show(self,frame):
+                written.append(frame)
+                if frame==1:
+                    began.set();release.wait(2)
+            def close(self): pass
+        with patch("lcd_worker.LCD",FakeLCD):
+            worker=LCDWorker({"enabled":True})
+            worker.start()
+            try:
+                worker.submit(1)
+                self.assertTrue(began.wait(2))
+                worker.submit(2)
+                worker.submit(3)
+                release.set()
+                until=time.monotonic()+2
+                while len(written)<2 and time.monotonic()<until:
+                    time.sleep(.02)
+                self.assertEqual(written,[1,3])
+            finally:
+                release.set();worker.close()
+
+    def test_public_defaults_and_mapping(self):
+        cfg=read_config(Path(__file__).with_name("does-not-exist.json"))
+        self.assertEqual(cfg["notifications"]["app_ids"]["MAX"],[])
+        self.assertEqual(cfg["schema_version"],3)
+        self.assertEqual(split_values("A; B; A\nC"),["A","B","C"])
+        cfg["notifications"]["app_ids"]["MAX"]=["Chrome"]
+        with self.assertRaises(ValueError):validate_config(cfg)
+
+    def test_appearance_custom_icon_and_two_tiles(self):
+        cfg=read_config(Path(__file__).with_name("does-not-exist.json"))
+        now=datetime(2026,1,1,14,48)
+        cal=CalendarState("connected",(),9,"connected")
+        ns=summarize([Toast("MAX","Max","1",())],cfg["notifications"])
+        cfg["appearance"]["tiles"]["Telegram"]["enabled"]=False
+        cfg["appearance"]["tiles"]["eXpress"]["enabled"]=False
+        cfg["appearance"]["tiles"]["MAX"]["label"]="Custom chat"
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/"icon.png"
+            Image.new("RGBA",(24,24),(255,0,255,255)).save(path)
+            tile=cfg["appearance"]["tiles"]["MAX"]
+            tile["icon"]="Custom";tile["icon_file"]=str(path)
+            validate_config(cfg)
+            frame=render(now,cal,ns,cfg)
+            self.assertEqual(frame.getpixel((30,195)),(255,0,255))
+        self.assertEqual(len(tile_layout(["MAX","Inbox"])),2)
+        self.assertEqual(frame.size,SIZE)
+        for x in range(480):
+            self.assertTrue(any(x0<=x<x1 and y0<=200<y1 for x0,y0,x1,y1 in REGIONS))
+
+    def test_dependency_probe(self):
+        import importlib.util
+        import importlib.machinery
+        import subprocess,sys
+        path=Path(__file__).with_name("Turing Dashboard.pyw")
+        loader=importlib.machinery.SourceFileLoader("launcher_test",str(path))
+        spec=importlib.util.spec_from_loader(loader.name,loader)
+        module=importlib.util.module_from_spec(spec);loader.exec_module(module)
+        proc=subprocess.run([sys.executable,"-c",module.PROBE,"Pillow>=11","not-a-real-turing-package>=1"],
+                            capture_output=True,text=True,check=True)
+        result=json.loads(proc.stdout)
+        self.assertTrue(result[0]["ok"])
+        self.assertFalse(result[1]["ok"])
+
+if __name__=="__main__":
+    unittest.main()

@@ -1,0 +1,10 @@
+pywin32>=306
+winrt-Windows.UI.Notifications.Management>=3.2
+winrt-Windows.UI.Notifications>=3.2
+winrt-Windows.ApplicationModel>=3.2
+winrt-Windows.Foundation>=3.2
+winrt-Windows.Foundation.Collections>=3.2
+Pillow>=11
+numpy>=2
+pyserial>=3.5
+pystray>=0.19.5
