@@ -277,7 +277,7 @@ def package_self_test(report):
     modules=['library.lcd.lcd_comm','library.lcd.lcd_comm_rev_a','library.lcd.lcd_comm_rev_b',
              'library.lcd.lcd_comm_rev_c','library.lcd.lcd_comm_rev_d','library.lcd.serialize',
              'serial.tools.list_ports','numpy','pythoncom','pywintypes','win32timezone',
-             'win32com.client','win32com.client.dynamic','win32com.propsys.propsys','comtypes','winrt.runtime',
+             'win32com.client','win32com.client.dynamic','win32com.propsys.propsys','win32process','comtypes','winrt.runtime',
              'winrt.windows.ui.notifications.management','winrt.windows.ui.notifications',
              'winrt.windows.applicationmodel','winrt.windows.foundation.collections']
     results={}
@@ -314,6 +314,8 @@ def package_self_test(report):
         root=tk.Tk();root.withdraw()
         settings=SettingsWindow(root,cfg,[],lambda _:None,ICONFILE)
         settings.w.withdraw();root.update_idletasks()
+        from uia_reader import window_process_name
+        assert window_process_name(root.winfo_id())
         assert len(settings.messenger_tree.get_children())==len(cfg['notifications']['messengers'])
         assert len(settings.tile_tree.get_children())==len(cfg['appearance']['tiles'])
         settings.collect();settings.w.destroy()

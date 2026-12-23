@@ -71,6 +71,48 @@ def folder_count(badges,button_names,rule):
     return Count(0)
 
 
+def tab_count(name,label):
+    """Strictly match the selected tab's label and a single optional badge.
+    No numeric text from sibling tabs, chat rows or context menu is considered.
+    A recognized label without a badge represents zero, not a missing tab.
+    """
+    name=(name or '').strip();label=label.strip()
+    if name.casefold()==label.casefold():return Count(0)
+    pattern=re.escape(label)+r"\s*(?:\((\d{1,6})(\+?)\)|(\d{1,6})(\+?))"
+    match=re.fullmatch(pattern,name,flags=re.IGNORECASE)
+    if match:
+        count=match.group(1) or match.group(3)
+        plus=match.group(2) or match.group(4)
+        return Count(int(count),bool(plus))
+    return None
+
+
+def select_tab_count(names,label):
+    counts=[count for name in names if (count:=tab_count(name,label)) is not None]
+    if len(counts)!=1:raise CounterUnavailable('tab not found or unreadable' if not counts else 'multiple matching tabs')
+    return counts[0]
+
+
+def window_process_name(hwnd):
+    """Read the executable basename (no process memory or command-line access)."""
+    import ctypes
+    from ctypes import wintypes
+    import win32process
+    from pathlib import PureWindowsPath
+    kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+    kernel.OpenProcess.argtypes=[wintypes.DWORD,wintypes.BOOL,wintypes.DWORD];kernel.OpenProcess.restype=wintypes.HANDLE
+    kernel.QueryFullProcessImageNameW.argtypes=[wintypes.HANDLE,wintypes.DWORD,wintypes.LPWSTR,ctypes.POINTER(wintypes.DWORD)];kernel.QueryFullProcessImageNameW.restype=wintypes.BOOL
+    kernel.CloseHandle.argtypes=[wintypes.HANDLE];kernel.CloseHandle.restype=wintypes.BOOL
+    _,pid=win32process.GetWindowThreadProcessId(hwnd)
+    handle=kernel.OpenProcess(0x1000,False,pid) # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:return ''
+    try:
+        buf=ctypes.create_unicode_buffer(32768);length=wintypes.DWORD(len(buf))
+        if not kernel.QueryFullProcessImageNameW(handle,0,buf,ctypes.byref(length)):return ''
+        return PureWindowsPath(buf.value).stem.casefold()
+    finally:kernel.CloseHandle(handle)
+
+
 def configured_sources(config):
     return [m for m in config.get('messengers',[]) if m.get('counter',{}).get('mode','windows')!='windows']
 
@@ -120,6 +162,7 @@ class WindowsUIA:
             try:
                 if not win32gui.IsWindowVisible(hwnd):return True
                 if rule['window_class'] and win32gui.GetClassName(hwnd).casefold()!=rule['window_class'].casefold():return True
+                if rule.get('window_process') and window_process_name(hwnd)!=rule['window_process'].casefold().removesuffix('.exe'):return True
                 title=win32gui.GetWindowText(hwnd)
                 if not title:return True
                 if wanted and self.app_id(hwnd).casefold() in wanted:known.append(hwnd)
@@ -154,6 +197,14 @@ class WindowsUIA:
         buttons=[el.CurrentName for el in self.elements(folder,lib.UIA_ButtonControlTypeId)]
         return folder_count(badges,buttons,rule)
 
+    def tab(self,root,rule):
+        names=[]
+        for element in self.elements(root,self.lib.UIA_ButtonControlTypeId):
+            if not class_has(element.CurrentClassName,rule['badge_class']):continue
+            if not self.has_scope(element,rule['scope_class']):continue
+            names.append(element.CurrentName)
+        return select_tab_count(names,rule['folder'])
+
     def messages(self,root,rule):
         groups=list(self.elements(root,self.lib.UIA_GroupControlTypeId))
         scopes=[el for el in groups if class_has(el.CurrentClassName,rule['scope_class'])]
@@ -176,7 +227,8 @@ class WindowsUIA:
                 # Native messengers may expose the controls without a web Document.
                 root=doc if doc else root
                 mode=source['counter']['mode']
-                value=self.folder(root,source['counter']) if mode=='uia_folder' else self.messages(root,source['counter'])
+                reader={'uia_folder':self.folder,'uia_tab':self.tab,'uia_messages':self.messages}[mode]
+                value=reader(root,source['counter'])
                 candidates.append(value)
             except CounterUnavailable as exc:reason=str(exc)
             except Exception as exc:reason=error_id(exc)

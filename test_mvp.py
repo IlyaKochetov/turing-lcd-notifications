@@ -15,7 +15,7 @@ from lcd_worker import LCDWorker
 from settings_app import split_values
 from config_model import new_messenger, new_tile, INBOX_SOURCE
 from win_helpers import error_id
-from uia_reader import badge_count, folder_count, sum_badges, Count, CounterUnavailable, merge_accessibility, UIAWorker
+from uia_reader import badge_count, folder_count, sum_badges, tab_count, select_tab_count, Count, CounterUnavailable, merge_accessibility, UIAWorker, WindowsUIA
 
 def entry(entries, key):
     return next(e for e in entries if e["id"]==key)
@@ -146,7 +146,7 @@ class MVPTests(unittest.TestCase):
     def test_public_defaults_and_mapping(self):
         cfg=read_config(Path(__file__).with_name("does-not-exist.json"))
         self.assertEqual(entry(cfg["notifications"]["messengers"],"MAX")["app_ids"],[])
-        self.assertEqual(cfg["schema_version"],5)
+        self.assertEqual(cfg["schema_version"],6)
         self.assertEqual(split_values("A; B; A\nC"),["A","B","C"])
         entry(cfg["notifications"]["messengers"],"MAX")["app_ids"]=["Chrome"]
         with self.assertRaises(ValueError):validate_config(cfg)
@@ -275,6 +275,52 @@ class MVPTests(unittest.TestCase):
         cfg['poll_seconds']=3;worker.configure(cfg)
         self.assertEqual(worker.states(),{})
         worker._publish(source,0,AppState(2));self.assertEqual(worker.states(),{})
+
+    def test_express_unread_tab_exact_label(self):
+        self.assertEqual(tab_count('Unread 1','Unread'),Count(1))
+        self.assertEqual(tab_count('Unread','Unread'),Count(0))
+        self.assertEqual(tab_count('Unread (99+)','Unread'),Count(99,True))
+        self.assertEqual(tab_count('Unread\n2','Unread'),Count(2))
+        self.assertIsNone(tab_count('Mark as unread','Unread'))
+        self.assertIsNone(tab_count('Unread 1 2','Unread'))
+        self.assertEqual(select_tab_count(['All 42','Unread 1','Unread messages'], 'Unread'),Count(1))
+        with self.assertRaises(CounterUnavailable):select_tab_count(['All 42'],'Unread')
+        with self.assertRaises(CounterUnavailable):select_tab_count(['Unread 1','Unread 2'],'Unread')
+
+    def test_express_tab_scope_excludes_context_menu_and_messages(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        client=WindowsUIA.__new__(WindowsUIA)
+        client.lib=SimpleNamespace(UIA_ButtonControlTypeId=50000)
+        client.elements=Mock(return_value=[SimpleNamespace(CurrentClassName='tab',CurrentName='Unread 1',scope=True),
+            SimpleNamespace(CurrentClassName='react-contextmenu-item',CurrentName='Unread 9',scope=True),
+            SimpleNamespace(CurrentClassName='tab',CurrentName='Unread 42',scope=False),
+            SimpleNamespace(CurrentClassName='tab',CurrentName='All 16',scope=True)])
+        client.has_scope=lambda element,token:element.scope
+        cfg=read_config(Path(__file__).with_name('does-not-exist.json'))
+        source=entry(cfg['notifications']['messengers'],'eXpress')
+        self.assertEqual(source['counter']['mode'],'uia_tab')
+        self.assertEqual(client.tab(object(),source['counter']),Count(1))
+        state=summarize([Toast('eXpress','ru.unlimitedtech.express.desktop','1',())],cfg['notifications'])
+        self.assertNotIn('eXpress',state.apps)
+        self.assertEqual(merge_accessibility(state,cfg['notifications'],{'eXpress':AppState(1)}).apps['eXpress'].count,1)
+
+    def test_v5_express_preset_migration(self):
+        from config_model import counter_defaults
+        cfg=read_config(Path(__file__).with_name('does-not-exist.json'))
+        express=entry(cfg['notifications']['messengers'],'eXpress')
+        express['counter']=counter_defaults();express['counter'].pop('window_process')
+        express['app_ids']=['custom-express-id']
+        cfg['schema_version']=5
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/'settings.json';path.write_text(json.dumps(cfg))
+            updated=read_config(path)
+            result=entry(updated['notifications']['messengers'],'eXpress')
+            self.assertEqual(result['counter']['mode'],'uia_tab')
+            self.assertEqual(result['counter']['window_process'],'chrome')
+            self.assertEqual(result['app_ids'],['custom-express-id'])
+            cfg['schema_version']=6
+            path.write_text(json.dumps(cfg));self.assertEqual(entry(read_config(path)['notifications']['messengers'],'eXpress')['counter']['mode'],'windows')
 
     def test_dependency_probe(self):
         import importlib.util

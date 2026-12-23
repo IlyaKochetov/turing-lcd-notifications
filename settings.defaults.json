@@ -46,7 +46,8 @@
           "scope_class": "",
           "badge_class": "counter",
           "mute_class": "counter--mute",
-          "exclude_muted": true
+          "exclude_muted": true,
+          "window_process": ""
         }
       },
       {
@@ -69,7 +70,8 @@
           "scope_class": "folders",
           "badge_class": "counter",
           "mute_class": "counter--mute",
-          "exclude_muted": true
+          "exclude_muted": true,
+          "window_process": ""
         }
       },
       {
@@ -87,19 +89,20 @@
           "express"
         ],
         "counter": {
-          "mode": "windows",
-          "window_title": "",
-          "window_class": "",
-          "folder": "",
-          "scope_class": "",
-          "badge_class": "counter",
+          "mode": "uia_tab",
+          "window_title": "eXpress",
+          "window_class": "Chrome_WidgetWin_1",
+          "window_process": "chrome",
+          "folder": "Unread",
+          "scope_class": "tabs__list",
+          "badge_class": "tab",
           "mute_class": "counter--mute",
           "exclude_muted": true
         }
       }
     ]
   },
-  "schema_version": 5,
+  "schema_version": 6,
   "appearance": {
     "calendar": {
       "header": "NEXT MEETING",
@@ -160,8 +163,8 @@
         "label_size": 13,
         "count_size": 37,
         "status_size": 12,
-        "active_text": "Active alerts",
-        "empty_text": "No alerts"
+        "active_text": "Unread",
+        "empty_text": "No unread"
       },
       {
         "id": "Inbox",

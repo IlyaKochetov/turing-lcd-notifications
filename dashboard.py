@@ -69,12 +69,12 @@ def validate_config(cfg):
         messenger['hosts']=list(dict.fromkeys(normalize_host(v) for v in messenger['hosts']))
         counter=messenger.setdefault('counter',counter_defaults())
         if counter.get('mode') not in COUNTER_MODES:raise ValueError(f"{name}: invalid counter mode")
-        for field in ('window_title','window_class','folder','scope_class','badge_class','mute_class'):
+        for field in ('window_title','window_class','window_process','folder','scope_class','badge_class','mute_class'):
             counter[field]=str(counter.get(field,'')).strip()
         if counter['mode']!='windows':
             if not (counter['window_title'] or messenger['app_ids']):raise ValueError(f"{name}: supply a window title or application ID for accessibility")
             if not counter['scope_class'] or not counter['badge_class']:raise ValueError(f"{name}: supply the scope and badge class tokens")
-            if counter['mode']=='uia_folder' and not counter['folder']:raise ValueError(f"{name}: supply the exact folder name")
+            if counter['mode'] in ('uia_folder','uia_tab') and not counter['folder']:raise ValueError(f"{name}: supply the exact folder or tab name")
 
         for value in messenger['app_ids']:
             aid=value.casefold()

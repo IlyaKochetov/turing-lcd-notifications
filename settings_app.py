@@ -130,7 +130,7 @@ class SettingsWindow:
         names=messenger_names(self.base)
         if hasattr(self,'messenger_tree'):
             self._list_refresh(self.messenger_tree,self.base['notifications']['messengers'],
-                lambda m:(m['name'], {'windows':'Windows','uia_folder':'Folder','uia_messages':'Chat list'}[m['counter']['mode']],len(m['app_ids'])),selected_m)
+                lambda m:(m['name'], {'windows':'Windows','uia_folder':'Folder','uia_messages':'Chat list','uia_tab':'Unread tab'}[m['counter']['mode']],len(m['app_ids'])),selected_m)
         if hasattr(self,'tile_tree'):
             self._list_refresh(self.tile_tree,self.base['appearance']['tiles'],
                 lambda t:('Yes' if t['enabled'] else 'No',t['label'],names.get(t['source'],'Outlook Inbox')),selected_t)
@@ -167,10 +167,10 @@ class SettingsWindow:
         counter=item['counter'];mode=self._entry(f,6,'Counter source',COUNTER_MODES[counter['mode']],tuple(COUNTER_MODES.values()))
         uia=ttk.LabelFrame(f,text='Read accessibility counters',padding=7);uia.grid(row=7,column=0,columnspan=2,sticky='ew',pady=5);uia.columnconfigure(1,weight=1)
         uivars={}
-        for row,key,label in [(0,'window_title','Window title contains'),(1,'window_class','Window class (optional)'),(2,'folder','Exact folder name'),(3,'scope_class','Container class token'),(4,'badge_class','Badge class token'),(5,'mute_class','Muted badge class token')]:
+        for row,key,label in [(0,'window_title','Window title contains'),(1,'window_class','Window class (optional)'),(2,'window_process','Process name (optional)'),(3,'folder','Exact folder / tab name'),(4,'scope_class','Container class token'),(5,'badge_class','Badge / tab class token'),(6,'mute_class','Muted badge class token')]:
             uivars[key]=self._entry(uia,row,label,counter[key])
-        uivars['exclude_muted']=self._entry(uia,6,'Exclude muted badges (chat-list mode only)',counter['exclude_muted'],kind=bool)
-        ttk.Label(uia,text='Folder mode counts unread chats in one folder. Chat-list mode counts only loaded rows. The window must remain open and accessible.',wraplength=420).grid(row=7,column=0,columnspan=2,sticky='w',pady=4)
+        uivars['exclude_muted']=self._entry(uia,7,'Exclude muted badges (chat-list mode only)',counter['exclude_muted'],kind=bool)
+        ttk.Label(uia,text='Folder and tab modes read a single badge. Chat-list mode counts only loaded rows. Keep the messenger window open and accessible.',wraplength=420).grid(row=8,column=0,columnspan=2,sticky='w',pady=4)
         def mode_changed(*_):
             if mode.get()==COUNTER_MODES['windows']:uia.grid_remove()
             else:uia.grid()
@@ -188,8 +188,8 @@ class SettingsWindow:
             if new_mode!=previous_mode:
                 for tile in self.base['appearance']['tiles']:
                     if tile['source']!=item['id']:continue
-                    if tile['active_text'] in ('Active alerts','Unread chats','Loaded unread'):
-                        tile['active_text']={'windows':'Active alerts','uia_folder':'Unread chats','uia_messages':'Loaded unread'}[new_mode]
+                    if tile['active_text'] in ('Active alerts','Unread chats','Loaded unread','Unread'):
+                        tile['active_text']={'windows':'Active alerts','uia_folder':'Unread chats','uia_messages':'Loaded unread','uia_tab':'Unread'}[new_mode]
                     if tile['empty_text'] in ('No alerts','No unread'):tile['empty_text']='No alerts' if new_mode=='windows' else 'No unread'
             try:self.collect()
             except Exception as exc:

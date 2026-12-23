@@ -10,11 +10,11 @@ INBOX_SOURCE = 'outlook_inbox'
 MAX_ENABLED_TILES = 4
 GENERIC_BROWSER_IDS = {'chrome','msedge','microsoftedge','vivaldi','chromium'}
 COUNTER_MODES = {'windows':'Windows notifications', 'uia_folder':'Unread chats in folder',
-                 'uia_messages':'Unread messages in loaded chat list'}
+                 'uia_messages':'Unread messages in loaded chat list', 'uia_tab':'Unread tab counter'}
 
 
 def counter_defaults():
-    return {'mode':'windows','window_title':'','window_class':'','folder':'',
+    return {'mode':'windows','window_title':'','window_class':'','window_process':'','folder':'',
             'scope_class':'','badge_class':'counter','mute_class':'counter--mute','exclude_muted':True}
 
 
@@ -69,14 +69,20 @@ def migrate_config(defaults, existing):
     presets={m['id']:m.get('counter',{}) for m in defaults['notifications']['messengers']}
     for messenger in cfg['notifications']['messengers']:
         previous=messenger.get('counter')
-        messenger['counter']=deep_merge(counter_defaults(),presets.get(messenger['id'],{}) if previous is None else previous)
+        preset=presets.get(messenger['id'],{})
+        # Upgrade an untouched old Windows-alert preset to a newly supported direct counter.
+        # An explicitly customized counter, including a deliberate v6 Windows mode, stays unchanged.
+        untouched=previous is not None and deep_merge(counter_defaults(),previous)==counter_defaults()
+        if previous is None or (existing.get('schema_version',0)<6 and untouched and preset.get('mode','windows')!='windows'):
+            previous=preset
+        messenger['counter']=deep_merge(counter_defaults(),previous)
         # Default labels reflect the measurement; explicitly customized labels stay intact.
         if messenger['counter']['mode']!='windows':
             for tile in cfg['appearance']['tiles']:
                 if tile['source']==messenger['id']:
-                    if tile['active_text']=='Active alerts':tile['active_text']='Unread chats' if messenger['counter']['mode']=='uia_folder' else 'Loaded unread'
+                    if tile['active_text']=='Active alerts':tile['active_text']={'uia_folder':'Unread chats','uia_tab':'Unread','uia_messages':'Loaded unread'}[messenger['counter']['mode']]
                     if tile['empty_text']=='No alerts':tile['empty_text']='No unread'
-    cfg['schema_version']=5
+    cfg['schema_version']=6
     return cfg
 
 
