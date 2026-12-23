@@ -12,33 +12,23 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from PIL import ImageChops
 
-from sources import (APPS, AppState, CalendarState, CalendarWorker, Listener, Meeting,
+from sources import (AppState, CalendarState, CalendarWorker, Listener, Meeting,
                      NotificationState, identify_current, summarize, unavailable)
 from win_helpers import error_id
-from render import REGIONS, SIZE, render
+from render import REGIONS, SIZE, render, render_stopped
 
 ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 RESOURCE_ROOT = Path(getattr(sys,"_MEIPASS",ROOT))
 
 
-def deep_merge(base, override):
-    result = dict(base)
-    for k, v in override.items():
-        if isinstance(v, dict) and isinstance(result.get(k), dict):
-            result[k] = deep_merge(result[k], v)
-        else:
-            result[k] = v
-    return result
+from config_model import (deep_merge, migrate_config, normalize_host, INBOX_SOURCE,
+                          GENERIC_BROWSER_IDS, MAX_ENABLED_TILES)
 
 
 def read_config(path: Path):
     defaults = json.loads((RESOURCE_ROOT/"settings.defaults.json").read_text(encoding="utf-8-sig"))
     existing = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
-    cfg = deep_merge(defaults, existing)
-    # v1 default was 2s; migrate only that old default to the new 1s poll.
-    if "schema_version" not in existing and cfg["notifications"]["poll_seconds"] == 2:
-        cfg["notifications"]["poll_seconds"] = 1
-    cfg["schema_version"] = 3
+    cfg = migrate_config(defaults, existing)
     validate_config(cfg)
     return cfg
 
@@ -60,37 +50,42 @@ def validate_config(cfg):
         raise ValueError("outlook.lookahead_hours must be 1..168")
     if not 0 < oc["critical_minutes"] <= oc["red_minutes"] <= oc["warning_minutes"]:
         raise ValueError("Meeting thresholds must be positive, in order (critical, red, warning).")
-    host = cfg["notifications"]["express_host"].strip().casefold()
-    host = host.removeprefix("https://").removeprefix("http://").split("/")[0].split(":")[0]
-    cfg["notifications"]["express_host"] = host
     from PIL import ImageColor
-    from render import ICON_STYLES, TILES
+    from render import ICON_STYLES
     ncfg=cfg["notifications"]
-    for field in ("app_names","app_ids"):
-        for app in ("Telegram","MAX","eXpress"):
-            values=ncfg[field].get(app,[])
+    messengers=ncfg["messengers"]
+    if not isinstance(messengers,list):raise ValueError("Messengers must be a list.")
+    ids=set();names=set();assigned={}
+    for messenger in messengers:
+        key=messenger['id'];name=messenger['name'].strip()
+        if not key or key==INBOX_SOURCE or key in ids:raise ValueError("Duplicate or invalid messenger ID.")
+        if not name or name.casefold() in names:raise ValueError("Messenger names must be nonempty and unique.")
+        ids.add(key);names.add(name.casefold());messenger['name']=name
+        for field in ('app_names','app_ids','hosts','id_contains'):
+            values=messenger[field]
             if not isinstance(values,list) or not all(isinstance(v,str) for v in values):
-                raise ValueError(f"{field}.{app} must contain text entries")
-            ncfg[field][app]=list(dict.fromkeys(v.strip() for v in values if v.strip()))
-    # Generic Chrome is shared by unrelated sites; prohibit accidental attribution.
-    assigned={}
-    for app,values in ncfg["app_ids"].items():
-        for value in values:
-            key=value.casefold()
-            if key in ("chrome","msedge","microsoftedge","vivaldi","chromium"):
-                raise ValueError("Do not map a shared generic browser ID. Select a distinct web-app AUMID.")
-            if key in assigned and assigned[key]!=app:
-                raise ValueError("A notification identity cannot be assigned to two messengers.")
-            assigned[key]=app
-    for app in TILES:
-        tile=cfg["appearance"]["tiles"][app]
-        if tile["icon"] not in ICON_STYLES:
-            raise ValueError(f"Unknown icon style for {app}")
+                raise ValueError(f"{name}: {field} must contain text entries")
+            messenger[field]=list(dict.fromkeys(v.strip() for v in values if v.strip()))
+        messenger['hosts']=list(dict.fromkeys(normalize_host(v) for v in messenger['hosts']))
+        for value in messenger['app_ids']:
+            aid=value.casefold()
+            if aid in GENERIC_BROWSER_IDS:raise ValueError("Do not map a shared generic browser ID. Select a distinct web-app AUMID.")
+            if aid in assigned and assigned[aid]!=key:raise ValueError("A notification identity cannot be assigned to two messengers.")
+            assigned[aid]=key
+    tiles=cfg['appearance']['tiles']
+    if not isinstance(tiles,list):raise ValueError("Tiles must be a list.")
+    if sum(bool(t['enabled']) for t in tiles)>MAX_ENABLED_TILES:raise ValueError("Enable no more than four LCD tiles.")
+    seen=set()
+    for tile in tiles:
+        key=tile['id'];label=tile['label']
+        if not key or key in seen:raise ValueError("Duplicate or invalid tile ID.")
+        seen.add(key)
+        if tile['source'] not in ids|{INBOX_SOURCE}:raise ValueError(f"{label}: select an existing notification source.")
+        if tile["icon"] not in ICON_STYLES:raise ValueError(f"Unknown icon style for {label}")
         ImageColor.getrgb(tile["accent"])
-        for key,lo,hi in (("label_size",10,20),("count_size",20,46),("status_size",10,15)):
-            if not lo<=int(tile[key])<=hi:
-                raise ValueError(f"{app}: {key} must be {lo}..{hi}")
-    for key in ("normal_color","warning_color","red_color","critical_background"):
+        for field,lo,hi in (("label_size",10,20),("count_size",20,46),("status_size",10,15)):
+            if not lo<=int(tile[field])<=hi:raise ValueError(f"{label}: {field} must be {lo}..{hi}")
+    for key in ("normal_color","warning_color","red_color","critical_background","future_day_color"):
         ImageColor.getrgb(cfg["appearance"]["calendar"][key])
 
 
@@ -240,6 +235,9 @@ async def run(cfg, output):
         task.cancel()
         await asyncio.gather(task,return_exceptions=True)
         worker.close()
+        if isinstance(output,LCD):
+            try:output.show(render_stopped(datetime.now()))
+            except Exception as exc:print("LCD shutdown:",error_id(exc),flush=True)
         output.close()
 
 

@@ -20,7 +20,7 @@ import pystray
 from dashboard import ROOT, RESOURCE_ROOT, read_config, save_config
 from settings_app import SettingsWindow
 from lcd_worker import LCDWorker
-from render import render
+from render import render, render_stopped
 from sources import CalendarWorker, Listener, identity_rows, summarize, unavailable
 from win_helpers import error_id
 
@@ -170,7 +170,8 @@ class TrayApplication:
             self.cfg=cfg
             # The renderer and notification loop read the new configuration on
             # each iteration. Only connection/Outlook worker settings need restart.
-            if old["lcd"]!=cfg["lcd"] or old["outlook"]!=cfg["outlook"]:
+            worker_keys=('enabled','lookahead_hours','refresh_seconds','inbox_refresh_seconds','show_subject')
+            if old["lcd"]!=cfg["lcd"] or any(old["outlook"][k]!=cfg["outlook"][k] for k in worker_keys):
                 if messagebox.askyesno("Settings saved","Restart to apply LCD / Outlook settings now?",parent=self.root):
                     self.actions.put("restart")
         self.settings_window=SettingsWindow(self.root,read_config(CONFIG),self.rows,apply,ICONFILE)
@@ -246,14 +247,64 @@ class TrayApplication:
             task.cancel()
             await asyncio.gather(task,return_exceptions=True)
             self.worker.close()
-            self.lcd.close()
+            self.lcd.close(render_stopped(datetime.now()))
             try:self.tray.stop()
             except Exception:pass
             try:self.root.destroy()
             except tk.TclError:pass
 
 
+def package_self_test(report):
+    """Test portable executable imports without accessing real Outlook or LCD hardware."""
+    import importlib
+    import json
+    import traceback
+    sys.path.insert(0,str(RESOURCE_ROOT/'vendor'))
+    modules=['library.lcd.lcd_comm','library.lcd.lcd_comm_rev_a','library.lcd.lcd_comm_rev_b',
+             'library.lcd.lcd_comm_rev_c','library.lcd.lcd_comm_rev_d','library.lcd.serialize',
+             'serial.tools.list_ports','numpy','pythoncom','pywintypes','win32timezone',
+             'win32com.client','win32com.client.dynamic','winrt.runtime',
+             'winrt.windows.ui.notifications.management','winrt.windows.ui.notifications',
+             'winrt.windows.applicationmodel','winrt.windows.foundation.collections']
+    results={}
+    for module in modules:
+        try:importlib.import_module(module);results[module]='PASS'
+        except Exception:results[module]=traceback.format_exc()
+    try:
+        import pythoncom
+        import win32com.client
+        import pywintypes
+        pythoncom.CoInitialize()
+        try:
+            dictionary=win32com.client.Dispatch('Scripting.Dictionary')
+            dictionary.Add('date',pywintypes.Time(datetime.now()))
+            dictionary.Item('date')
+            results['COM date roundtrip']='PASS'
+        finally:pythoncom.CoUninitialize()
+    except Exception:results['COM date roundtrip']=traceback.format_exc()
+    try:
+        cfg=read_config(ROOT/'__self_test_nonexistent__.json')
+        results['default config']='PASS'
+    except Exception:results['default config']=traceback.format_exc()
+    root=None
+    try:
+        root=tk.Tk();root.withdraw()
+        settings=SettingsWindow(root,cfg,[],lambda _:None,ICONFILE)
+        settings.w.withdraw();root.update_idletasks()
+        assert len(settings.messenger_tree.get_children())==len(cfg['notifications']['messengers'])
+        assert len(settings.tile_tree.get_children())==len(cfg['appearance']['tiles'])
+        settings.collect();settings.w.destroy()
+        results['Settings UI']='PASS'
+    except Exception:results['Settings UI']=traceback.format_exc()
+    finally:
+        if root is not None:root.destroy()
+    Path(report).write_text(json.dumps(results,indent=2),encoding='utf-8')
+    return 0 if all(value=='PASS' for value in results.values()) else 1
+
+
 def main():
+    if '--self-test' in sys.argv:
+        index=sys.argv.index('--self-test');return package_self_test(sys.argv[index+1])
     if sys.platform!="win32":
         raise RuntimeError("The tray application requires Windows.")
     os.chdir(ROOT)

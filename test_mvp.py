@@ -8,16 +8,21 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
 from PIL import Image, ImageChops
-from sources import APPS, AppState, CalendarState, Meeting, Toast, identify, summarize, unavailable, read_inbox
-from render import render, SIZE, meeting_level, countdown_text, tile_layout, REGIONS, TILES
+from sources import AppState, CalendarState, Meeting, Toast, identify, summarize, unavailable, read_inbox
+from render import render, SIZE, meeting_level, countdown_text, tile_layout, REGIONS, render_stopped
 from dashboard import LCD, read_config, validate_config
 from lcd_worker import LCDWorker
 from settings_app import split_values
+from config_model import new_messenger, new_tile, INBOX_SOURCE
+from win_helpers import error_id
+
+def entry(entries, key):
+    return next(e for e in entries if e["id"]==key)
 
 class MVPTests(unittest.TestCase):
     def setUp(self):
         self.cfg = read_config(Path(__file__).with_name("settings.json"))["notifications"]
-        self.cfg["express_host"] = "express.example.com"
+        entry(self.cfg["messengers"],"eXpress")["hosts"] = ["express.example.com"]
 
     def test_native(self):
         self.assertEqual(identify(Toast("Telegram Desktop","Telegram.TelegramDesktop","1",()),self.cfg),"Telegram")
@@ -32,10 +37,10 @@ class MVPTests(unittest.TestCase):
         self.assertEqual(summarize([t],self.cfg).unknown_browser,1)
 
     def test_explicit_and_conflict(self):
-        self.cfg["app_ids"]["MAX"]=["specific-AUMID"]
+        entry(self.cfg["messengers"],"MAX")["app_ids"]=["specific-AUMID"]
         t=Toast("Chrome","specific-AUMID","1",())
         self.assertEqual(identify(t,self.cfg),"MAX")
-        self.cfg["app_ids"]["eXpress"]=["specific-AUMID"]
+        entry(self.cfg["messengers"],"eXpress")["app_ids"]=["specific-AUMID"]
         self.assertIsNone(identify(t,self.cfg))
 
     def test_no_message_text_default(self):
@@ -91,7 +96,7 @@ class MVPTests(unittest.TestCase):
             path.write_text(json.dumps({"lcd":{"com_port":"COM9"},"notifications":{"poll_seconds":2,"app_ids":{"MAX":["my-ID"]}}}))
             cfg=read_config(path)
             self.assertEqual(cfg["lcd"]["com_port"],"COM9")
-            self.assertEqual(cfg["notifications"]["app_ids"]["MAX"],["my-ID"])
+            self.assertEqual(entry(cfg["notifications"]["messengers"],"MAX")["app_ids"],["my-ID"])
             self.assertEqual(cfg["notifications"]["poll_seconds"],1)
             self.assertEqual(cfg["outlook"]["warning_minutes"],30)
             self.assertEqual(cfg["outlook"]["inbox_refresh_seconds"],3)
@@ -138,10 +143,10 @@ class MVPTests(unittest.TestCase):
 
     def test_public_defaults_and_mapping(self):
         cfg=read_config(Path(__file__).with_name("does-not-exist.json"))
-        self.assertEqual(cfg["notifications"]["app_ids"]["MAX"],[])
-        self.assertEqual(cfg["schema_version"],3)
+        self.assertEqual(entry(cfg["notifications"]["messengers"],"MAX")["app_ids"],[])
+        self.assertEqual(cfg["schema_version"],4)
         self.assertEqual(split_values("A; B; A\nC"),["A","B","C"])
-        cfg["notifications"]["app_ids"]["MAX"]=["Chrome"]
+        entry(cfg["notifications"]["messengers"],"MAX")["app_ids"]=["Chrome"]
         with self.assertRaises(ValueError):validate_config(cfg)
 
     def test_appearance_custom_icon_and_two_tiles(self):
@@ -149,13 +154,13 @@ class MVPTests(unittest.TestCase):
         now=datetime(2026,1,1,14,48)
         cal=CalendarState("connected",(),9,"connected")
         ns=summarize([Toast("MAX","Max","1",())],cfg["notifications"])
-        cfg["appearance"]["tiles"]["Telegram"]["enabled"]=False
-        cfg["appearance"]["tiles"]["eXpress"]["enabled"]=False
-        cfg["appearance"]["tiles"]["MAX"]["label"]="Custom chat"
+        entry(cfg["appearance"]["tiles"],"Telegram")["enabled"]=False
+        entry(cfg["appearance"]["tiles"],"eXpress")["enabled"]=False
+        entry(cfg["appearance"]["tiles"],"MAX")["label"]="Custom chat"
         with tempfile.TemporaryDirectory() as temp:
             path=Path(temp)/"icon.png"
             Image.new("RGBA",(24,24),(255,0,255,255)).save(path)
-            tile=cfg["appearance"]["tiles"]["MAX"]
+            tile=entry(cfg["appearance"]["tiles"],"MAX")
             tile["icon"]="Custom";tile["icon_file"]=str(path)
             validate_config(cfg)
             frame=render(now,cal,ns,cfg)
@@ -164,6 +169,72 @@ class MVPTests(unittest.TestCase):
         self.assertEqual(frame.size,SIZE)
         for x in range(480):
             self.assertTrue(any(x0<=x<x1 and y0<=200<y1 for x0,y0,x1,y1 in REGIONS))
+
+    def test_custom_source_and_ordered_tiles(self):
+        cfg=read_config(Path(__file__).with_name('does-not-exist.json'))
+        messenger=new_messenger('Teams')
+        messenger['app_ids']=['Custom.Teams'];messenger['hosts']=['https://teams.example.com/']
+        cfg['notifications']['messengers']=[messenger]
+        inbox=new_tile(INBOX_SOURCE,'Inbox')
+        teams=new_tile(messenger['id'],'Teams')
+        cfg['appearance']['tiles']=[inbox,teams]
+        validate_config(cfg)
+        state=summarize([Toast('Teams','Custom.Teams','1',()),Toast('Chrome','Chrome','2',('https://teams.example.com',)),Toast('Telegram','Telegram.TelegramDesktop','3',())],cfg['notifications'])
+        self.assertEqual(state.apps,{messenger['id']:AppState(2)})
+        now=datetime(2026,1,1,14,48)
+        cal=CalendarState('connected',(),7,'connected')
+        first=render(now,cal,state,cfg)
+        cfg['appearance']['tiles'].reverse()
+        second=render(now,cal,state,cfg)
+        self.assertIsNotNone(ImageChops.difference(first,second).getbbox())
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/'settings.json';path.write_text(json.dumps(cfg))
+            reread=read_config(path)
+            self.assertEqual(reread['appearance']['tiles'],cfg['appearance']['tiles'])
+            self.assertEqual(reread['notifications']['messengers'],[messenger])
+
+    def test_legacy_config_migrates_all_values(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/'settings.json'
+            path.write_text(json.dumps({'schema_version':3,'notifications':{'express_host':'https://express.example.org/','app_ids':{'MAX':['private-id']}},'appearance':{'tiles':{'MAX':{'label':'My chat','enabled':False}}}}))
+            cfg=read_config(path)
+            self.assertEqual(entry(cfg['notifications']['messengers'],'MAX')['app_ids'],['private-id'])
+            self.assertEqual(entry(cfg['notifications']['messengers'],'eXpress')['hosts'],['express.example.org'])
+            self.assertEqual(entry(cfg['appearance']['tiles'],'MAX')['label'],'My chat')
+            self.assertFalse(entry(cfg['appearance']['tiles'],'MAX')['enabled'])
+
+    def test_empty_lists_stay_empty_and_limit(self):
+        cfg=read_config(Path(__file__).with_name('does-not-exist.json'))
+        cfg['appearance']['tiles'].append(new_tile(INBOX_SOURCE,'Another'))
+        with self.assertRaises(ValueError):validate_config(cfg)
+        cfg['appearance']['tiles']=[];cfg['notifications']['messengers']=[]
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/'settings.json';path.write_text(json.dumps(cfg))
+            reread=read_config(path)
+            self.assertEqual(reread['appearance']['tiles'],[])
+            self.assertEqual(reread['notifications']['messengers'],[])
+
+    def test_missing_module_diagnostics(self):
+        self.assertEqual(error_id(ModuleNotFoundError(name='win32timezone')),'ModuleNotFoundError (win32timezone)')
+
+    def test_final_frame_written_on_exit(self):
+        written=[];ready=threading.Event()
+        class FakeLCD:
+            def __init__(self,cfg):pass
+            def show(self,frame):written.append(frame);ready.set()
+            def close(self):written.append('closed')
+        with patch('lcd_worker.LCD',FakeLCD):
+            worker=LCDWorker({'enabled':True});worker.start();worker.submit('active')
+            self.assertTrue(ready.wait(2))
+            worker.close('stopped')
+        self.assertEqual(written,['active','stopped','closed'])
+        self.assertEqual(render_stopped(datetime.now()).size,SIZE)
+
+    def test_tomorrow_meeting_grey(self):
+        now=datetime(2026,1,1,23,55)
+        frame=render(now,CalendarState('connected',(Meeting(now+timedelta(minutes=10),'Tomorrow'),),0,'connected'),summarize([],self.cfg))
+        self.assertEqual(frame.getpixel((17,100)),(156,174,192))
+        self.assertEqual(frame.getpixel((23,135)),(27,38,52))
 
     def test_dependency_probe(self):
         import importlib.util

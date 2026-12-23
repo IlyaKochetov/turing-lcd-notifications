@@ -12,3 +12,4 @@ build/
 dist/
 *.spec
 turing-dashboard-windows-*.zip
+portable-self-test.json

@@ -9,9 +9,10 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, colorchooser, filedialog, messagebox
 from PIL import Image, ImageTk
-from render import ICON_STYLES, TILES, render
-from sources import APPS, AppState, CalendarState, Meeting, NotificationState
+from render import ICON_STYLES, render
+from sources import AppState, CalendarState, Meeting, NotificationState
 from dashboard import validate_config
+from config_model import new_messenger, new_tile, INBOX_SOURCE, MAX_ENABLED_TILES, GENERIC_BROWSER_IDS, messenger_names
 
 def split_values(text):
     return list(dict.fromkeys(v.strip() for v in re.split(r"[;\n]+",text) if v.strip()))
@@ -36,9 +37,9 @@ class SettingsWindow:
         preview=ttk.Frame(main);preview.grid(row=0,column=1,sticky="n")
         ttk.Label(preview,text="Live layout preview",font=("Segoe UI",13,"bold")).pack(anchor="w",pady=(4,6))
         self.photo_label=ttk.Label(preview);self.photo_label.pack()
-        self.demo_stage=tk.StringVar(value="Red · 12 min")
+        self.demo_stage=tk.StringVar(value="Red")
         ttk.Label(preview,text="Meeting example",padding=(0,8,0,2)).pack(anchor="w")
-        ttk.Combobox(preview,textvariable=self.demo_stage,values=("Normal · 45 min","Orange · 25 min","Red · 12 min","Critical · 42 sec"),state="readonly",width=24).pack(anchor="w")
+        ttk.Combobox(preview,textvariable=self.demo_stage,values=("Normal","Orange","Red","Critical","Tomorrow"),state="readonly",width=24).pack(anchor="w")
         ttk.Label(preview,text="Sample counts only; settings do not expose private message content.",wraplength=390).pack(anchor="w",pady=(10,0))
         bottom=ttk.Frame(main);bottom.grid(row=1,column=0,columnspan=2,sticky="ew",pady=(10,0))
         ttk.Label(bottom,text="Settings are stored locally.").pack(side="left")
@@ -71,7 +72,7 @@ class SettingsWindow:
         else:val=cur
         v=tk.BooleanVar(value=val) if kind is bool else tk.StringVar(value=str(val))
         self.bindings[tuple(path)]=(v,kind)
-        if path[0]=="appearance":v.trace_add("write",self._schedule_preview)
+        if path[0] in ("appearance","outlook"):v.trace_add("write",self._schedule_preview)
         return v
 
     def field(self,container,row,label,path,options=None,kind=None,width=18):
@@ -112,85 +113,187 @@ class SettingsWindow:
         self.check(t,0,"Enable Outlook calendar and Inbox",("outlook","enabled"))
         self.check(t,1,"Show meeting subject",("outlook","show_subject"))
         for row,label,key in [(2,"Calendar lookahead (hours)","lookahead_hours"),(3,"Calendar refresh (sec)","refresh_seconds"),
-            (4,"Inbox refresh (sec)","inbox_refresh_seconds"),(5,"Orange warning (min)","warning_minutes"),
-            (6,"Red warning (min)","red_minutes"),(7,"Critical warning (min)","critical_minutes")]:
+            (4,"Inbox refresh (sec)","inbox_refresh_seconds")]:
             self.field(t,row,label,("outlook",key),kind=int)
 
+    def _list_selected(self, tree, items):
+        selected=tree.selection()
+        return next((item for item in items if selected and item['id']==selected[0]),None)
+
+    def _list_refresh(self, tree, items, values, selected=None):
+        selected=selected or (tree.selection()[0] if tree.selection() else None)
+        tree.delete(*tree.get_children())
+        for item in items:tree.insert('', 'end', iid=item['id'], values=values(item))
+        if selected and tree.exists(selected):tree.selection_set(selected);tree.see(selected)
+
+    def _refresh_lists(self, selected_m=None, selected_t=None):
+        names=messenger_names(self.base)
+        if hasattr(self,'messenger_tree'):
+            self._list_refresh(self.messenger_tree,self.base['notifications']['messengers'],
+                lambda m:(m['name'],len(m['app_ids']),len(m['hosts'])),selected_m)
+        if hasattr(self,'tile_tree'):
+            self._list_refresh(self.tile_tree,self.base['appearance']['tiles'],
+                lambda t:('Yes' if t['enabled'] else 'No',t['label'],names.get(t['source'],'Outlook Inbox')),selected_t)
+        self._schedule_preview()
+
+    def _dialog(self,title):
+        w=tk.Toplevel(self.w);w.title(title);w.transient(self.w);w.grab_set()
+        frame=ttk.Frame(w,padding=12);frame.pack(fill='both',expand=True);frame.columnconfigure(1,weight=1)
+        return w,frame
+
+    def _entry(self,frame,row,label,value,options=None,kind=str,width=34):
+        v=tk.BooleanVar(value=value) if kind is bool else tk.StringVar(value=str(value))
+        if kind is bool:
+            ttk.Checkbutton(frame,text=label,variable=v).grid(row=row,column=0,columnspan=2,sticky='w',pady=3)
+        else:
+            ttk.Label(frame,text=label).grid(row=row,column=0,sticky='w',padx=(0,12),pady=3)
+            widget=ttk.Combobox(frame,textvariable=v,values=options,state='readonly',width=width) if options is not None else ttk.Entry(frame,textvariable=v,width=width)
+            widget.grid(row=row,column=1,sticky='ew',pady=3)
+        return v
+
+    def _dialog_buttons(self,w,frame,row,save):
+        buttons=ttk.Frame(frame);buttons.grid(row=row,column=0,columnspan=2,sticky='ew',pady=(10,0))
+        ttk.Button(buttons,text='Cancel',command=w.destroy).pack(side='right')
+        ttk.Button(buttons,text='Apply',command=save).pack(side='right',padx=6)
+
+    def _edit_messenger(self, original=None):
+        item=copy.deepcopy(original or new_messenger())
+        w,f=self._dialog('Edit messenger' if original else 'Add messenger')
+        name=self._entry(f,0,'Name',item['name'])
+        fields={}
+        for row,key,label in [(1,'app_names','Windows app names'),(2,'app_ids','Windows application IDs'),(3,'hosts','Website hostnames'),(4,'id_contains','Native ID contains (optional)')]:
+            fields[key]=self._entry(f,row,label,'; '.join(item[key]))
+        ttk.Label(f,text='Separate entries with semicolons. Use exact app IDs where possible.\nShared browser IDs cannot identify an individual website.',wraplength=430).grid(row=5,column=0,columnspan=2,sticky='w',pady=6)
+        def save():
+            item['name']=name.get().strip()
+            for k,v in fields.items():item[k]=split_values(v.get())
+            lst=self.base['notifications']['messengers'];previous=copy.deepcopy(lst)
+            if original:lst[lst.index(original)]=item
+            else:lst.append(item)
+            try:self.collect()
+            except Exception as exc:
+                self.base['notifications']['messengers']=previous
+                messagebox.showerror('Invalid messenger',str(exc),parent=w);return
+            w.destroy();self._refresh_lists(selected_m=item['id'])
+        self._dialog_buttons(w,f,6,save)
+
     def _messengers_tab(self):
-        t=self.tab("Messengers")
-        self.field(t,0,"Poll every (seconds)",("notifications","poll_seconds"),kind=float)
-        self.field(t,1,"eXpress website hostname",("notifications","express_host"))
-        self.check(t,2,"Show notification titles (may include message text)",("notifications","show_notification_titles"))
-        self.check(t,3,"Show unmapped browser indicator",("notifications","show_unmapped_browser"))
-
-        mapping=ttk.LabelFrame(t,text="Source mapping · separate entries with semicolons",padding=7)
-        mapping.grid(row=4,column=0,columnspan=2,sticky="ew",pady=(6,5))
-        mapping.columnconfigure(1,weight=1)
-        for i,app in enumerate(APPS):
-            self.field(mapping,i*2,f"{app} app names",("notifications","app_names",app),kind="list",width=22)
-            self.field(mapping,i*2+1,f"{app} app IDs",("notifications","app_ids",app),kind="list",width=22)
-
-        live=ttk.LabelFrame(t,text="Observed Windows notifications",padding=6)
-        live.grid(row=5,column=0,columnspan=2,sticky="nsew");t.rowconfigure(5,weight=1)
-        live.columnconfigure(0,weight=1)
-        cols=("count","name","id")
-        table=ttk.Treeview(live,columns=cols,show="headings",height=4,selectmode="browse")
-        for field,title,width in (("count","#",35),("name","Name",115),("id","Application ID",190)):
-            table.heading(field,text=title);table.column(field,width=width,stretch=field!="count")
-        table.grid(row=0,column=0,columnspan=2,sticky="nsew")
-        sb=ttk.Scrollbar(live,orient="horizontal",command=table.xview);table.configure(xscrollcommand=sb.set);sb.grid(row=1,column=0,columnspan=2,sticky="ew")
-        for source,name,aid,count in self.rows:
-            table.insert("", "end",values=(count,name,aid))
-        target=tk.StringVar(value="MAX")
-        ttk.Combobox(live,textvariable=target,values=APPS,state="readonly",width=12).grid(row=2,column=0,sticky="w",pady=(5,0))
+        t=self.tab('Messengers')
+        self.field(t,0,'Poll every (seconds)',('notifications','poll_seconds'),kind=float)
+        self.check(t,1,'Show notification titles (may include message text)',('notifications','show_notification_titles'))
+        self.check(t,2,'Show unmapped browser indicator',('notifications','show_unmapped_browser'))
+        mapping=ttk.LabelFrame(t,text='Configured messengers',padding=6)
+        mapping.grid(row=3,column=0,columnspan=2,sticky='nsew',pady=5);mapping.columnconfigure(0,weight=1)
+        self.messenger_tree=ttk.Treeview(mapping,columns=('name','ids','hosts'),show='headings',height=4,selectmode='browse')
+        for key,label,width in [('name','Name',155),('ids','App IDs',65),('hosts','Web hosts',70)]:
+            self.messenger_tree.heading(key,text=label);self.messenger_tree.column(key,width=width)
+        self.messenger_tree.grid(row=0,column=0,sticky='nsew')
+        def selected():return self._list_selected(self.messenger_tree,self.base['notifications']['messengers'])
+        def edit():
+            if selected():self._edit_messenger(selected())
+        def remove():
+            item=selected()
+            if not item:return
+            affected=[x for x in self.base['appearance']['tiles'] if x['source']==item['id']]
+            msg=f"Remove {item['name']}?"+(f" This also removes {len(affected)} associated tile(s)." if affected else '')
+            if messagebox.askyesno('Remove messenger',msg,parent=self.w):
+                self.base['notifications']['messengers'].remove(item)
+                self.base['appearance']['tiles']=[x for x in self.base['appearance']['tiles'] if x['source']!=item['id']]
+                self._refresh_lists()
+        buttons=ttk.Frame(mapping);buttons.grid(row=1,column=0,sticky='w',pady=(5,0))
+        for label,action in [('Add',self._edit_messenger),('Edit',edit),('Remove',remove)]:ttk.Button(buttons,text=label,command=action).pack(side='left',padx=(0,4))
+        self.messenger_tree.bind('<Double-1>',lambda e:edit())
+        live=ttk.LabelFrame(t,text='Observed Windows notifications',padding=6)
+        live.grid(row=4,column=0,columnspan=2,sticky='nsew');t.rowconfigure(4,weight=1);live.columnconfigure(0,weight=1);live.rowconfigure(0,weight=1)
+        table=ttk.Treeview(live,columns=('count','name','id'),show='headings',height=4,selectmode='browse')
+        for field,title,width in [('count','#',35),('name','Name',115),('id','Application ID',200)]:
+            table.heading(field,text=title);table.column(field,width=width,stretch=field!='count')
+        table.grid(row=0,column=0,sticky='nsew')
+        sb=ttk.Scrollbar(live,orient='horizontal',command=table.xview);table.configure(xscrollcommand=sb.set);sb.grid(row=1,column=0,sticky='ew')
+        for source,name,aid,count in self.rows:table.insert('','end',values=(count,name,aid))
         def assign():
-            selection=table.selection()
-            if not selection:
-                messagebox.showinfo("Select source","Select a notification source first.",parent=self.w);return
-            aid=str(table.item(selection[0],"values")[2]).strip()
-            if not aid or aid.casefold() in ("chrome","msedge","microsoftedge","vivaldi","chromium"):
-                messagebox.showwarning("Shared identity","This is a generic browser or missing ID. Install a distinct web app or use app-name/hostname matching.",parent=self.w);return
-            chosen=target.get()
-            for app in APPS:
-                v=self.bindings[("notifications","app_ids",app)][0]
-                ids=split_values(v.get())
-                if aid.casefold() in [k.casefold() for k in ids] and app!=chosen:
-                    if not messagebox.askyesno("Move mapping",f"Move the identity from {app} to {chosen}?",parent=self.w):return
-                    v.set("; ".join(k for k in ids if k.casefold()!=aid.casefold()))
-            v=self.bindings[("notifications","app_ids",chosen)][0]
-            vals=split_values(v.get())
-            if aid.casefold() not in [k.casefold() for k in vals]:vals.append(aid)
-            v.set("; ".join(vals))
-        ttk.Button(live,text="Map selected ID",command=assign).grid(row=2,column=1,sticky="e",pady=(5,0))
+            target=selected();selection=table.selection()
+            if not target or not selection:
+                messagebox.showinfo('Select source','Select a configured messenger above and an observed Windows notification below.',parent=self.w);return
+            aid=str(table.item(selection[0],'values')[2]).strip()
+            if not aid or aid.casefold() in GENERIC_BROWSER_IDS:
+                messagebox.showwarning('Shared identity','This is a generic browser or missing ID. Install a distinct web app or use hostname matching.',parent=self.w);return
+            for m in self.base['notifications']['messengers']:
+                if m is not target and aid.casefold() in [x.casefold() for x in m['app_ids']]:
+                    if not messagebox.askyesno('Move mapping',f"Move the identity from {m['name']} to {target['name']}?",parent=self.w):return
+                    m['app_ids']=[x for x in m['app_ids'] if x.casefold()!=aid.casefold()]
+            if aid.casefold() not in [x.casefold() for x in target['app_ids']]:target['app_ids'].append(aid)
+            self._refresh_lists(selected_m=target['id'])
+        ttk.Button(live,text='Map selected ID to selected messenger',command=assign).grid(row=2,column=0,sticky='w',pady=(5,0))
+        self._refresh_lists()
+
+    def _edit_tile(self,original=None):
+        names=messenger_names(self.base);names[INBOX_SOURCE]='Outlook Inbox'
+        sources={f'{name} ({"Inbox" if key==INBOX_SOURCE else "notifications"})':key for key,name in names.items()}
+        if not original:
+            used={t['source'] for t in self.base['appearance']['tiles']}
+            default=next((k for k in names if k not in used),INBOX_SOURCE)
+            item=new_tile(default,names[default] if default!=INBOX_SOURCE else 'Inbox')
+            if sum(t['enabled'] for t in self.base['appearance']['tiles'])>=MAX_ENABLED_TILES:item['enabled']=False
+        else:item=copy.deepcopy(original)
+        w,f=self._dialog('Edit tile' if original else 'Add tile')
+        source=self._entry(f,0,'Source',next(k for k,v in sources.items() if v==item['source']),tuple(sources),width=30)
+        values={}
+        values['enabled']=self._entry(f,1,'Enable tile',item['enabled'],kind=bool)
+        values['label']=self._entry(f,2,'Label',item['label'])
+        values['icon']=self._entry(f,3,'Icon',item['icon'],ICON_STYLES)
+        values['icon_file']=self._entry(f,4,'Custom image',item['icon_file'],width=25)
+        def browse():
+            filename=filedialog.askopenfilename(parent=w,title='Choose local icon',filetypes=[('Images','*.png *.ico *.jpg *.jpeg *.webp *.bmp'),('All files','*.*')])
+            if filename:values['icon_file'].set(filename);values['icon'].set('Custom')
+        ttk.Button(f,text='Browse…',command=browse).grid(row=5,column=1,sticky='e')
+        values['accent']=self._entry(f,6,'Accent color',item['accent'])
+        def color():
+            try:c=colorchooser.askcolor(values['accent'].get(),parent=w)[1]
+            except tk.TclError:c=colorchooser.askcolor(parent=w)[1]
+            if c:values['accent'].set(c.upper())
+        ttk.Button(f,text='Choose color',command=color).grid(row=7,column=1,sticky='e')
+        for row,key,label in [(8,'show_icon','Show icon'),(9,'show_label','Show label'),(10,'show_status','Show status text')]:values[key]=self._entry(f,row,label,item[key],kind=bool)
+        for row,key,label in [(11,'active_text','Active text'),(12,'empty_text','Empty text'),(13,'label_size','Label font size'),(14,'count_size','Count font size'),(15,'status_size','Status font size')]:values[key]=self._entry(f,row,label,item[key])
+        def save():
+            try:
+                item['source']=sources[source.get()]
+                for key,var in values.items():item[key]=int(var.get()) if key.endswith('_size') else var.get()
+                if item['icon']=='Custom':
+                    with Image.open(item['icon_file']) as image:image.verify()
+                lst=self.base['appearance']['tiles'];previous=copy.deepcopy(lst)
+                if original:lst[lst.index(original)]=item
+                else:lst.append(item)
+                try:self.collect()
+                except Exception:
+                    self.base['appearance']['tiles']=previous;raise
+            except Exception as exc:
+                messagebox.showerror('Invalid tile',str(exc),parent=w);return
+            w.destroy();self._refresh_lists(selected_t=item['id'])
+        self._dialog_buttons(w,f,16,save)
 
     def _tiles_tab(self):
-        t=self.tab("Tiles")
-        ttk.Label(t,text="Configure each tile. Disable a tile to distribute space among the remaining tiles.",wraplength=360).pack(anchor="w",pady=(0,7))
-        n=ttk.Notebook(t);n.pack(fill="both",expand=True)
-        for app in TILES:
-            tile=ttk.Frame(n,padding=8);n.add(tile,text=app)
-            tile.columnconfigure(1,weight=1)
-            p=("appearance","tiles",app)
-            self.check(tile,0,"Enable this tile",p+("enabled",))
-            self.field(tile,1,"Label",p+("label",))
-            style=self.field(tile,2,"Icon",p+("icon",),ICON_STYLES)
-            ttk.Label(tile,text="Custom image").grid(row=3,column=0,sticky="w")
-            file_var=self.value(p+("icon_file",),str)
-            inner=ttk.Frame(tile);inner.grid(row=3,column=1,sticky="ew",pady=3)
-            ttk.Entry(inner,textvariable=file_var,width=10).pack(side="left",fill="x",expand=True)
-            def browse(v=file_var,sv=style):
-                filename=filedialog.askopenfilename(parent=self.w,title="Choose local icon",filetypes=[("Images","*.png *.ico *.jpg *.jpeg *.webp *.bmp"),("All files","*.*")])
-                if filename:v.set(filename);sv.set("Custom")
-            ttk.Button(inner,text="Browse…",command=browse).pack(side="left",padx=(4,0))
-            self.color(tile,4,"Accent color",p+("accent",))
-            self.check(tile,5,"Show icon",p+("show_icon",))
-            self.check(tile,6,"Show label",p+("show_label",))
-            self.check(tile,7,"Show status text",p+("show_status",))
-            self.field(tile,8,"Active status text",p+("active_text",))
-            self.field(tile,9,"Empty status text",p+("empty_text",))
-            self.field(tile,10,"Label font size",p+("label_size",),kind=int)
-            self.field(tile,11,"Count font size",p+("count_size",),kind=int)
-            self.field(tile,12,"Status font size",p+("status_size",),kind=int)
+        t=self.tab('Tiles')
+        ttk.Label(t,text='Add, edit, remove or reorder tiles. Up to four enabled tiles fit the LCD.',wraplength=360).pack(anchor='w',pady=(0,7))
+        self.tile_tree=ttk.Treeview(t,columns=('enabled','label','source'),show='headings',height=9,selectmode='browse')
+        for key,label,width in [('enabled','On',40),('label','Label',125),('source','Source',140)]:
+            self.tile_tree.heading(key,text=label);self.tile_tree.column(key,width=width,stretch=key!='enabled')
+        self.tile_tree.pack(fill='both',expand=True)
+        def selected():return self._list_selected(self.tile_tree,self.base['appearance']['tiles'])
+        def edit():
+            if selected():self._edit_tile(selected())
+        def remove():
+            item=selected()
+            if item and messagebox.askyesno('Remove tile',f"Remove {item['label']}?",parent=self.w):
+                self.base['appearance']['tiles'].remove(item);self._refresh_lists()
+        def move(delta):
+            item=selected();lst=self.base['appearance']['tiles']
+            if item:
+                i=lst.index(item);j=i+delta
+                if 0<=j<len(lst):lst[i],lst[j]=lst[j],lst[i];self._refresh_lists(selected_t=item['id'])
+        buttons=ttk.Frame(t);buttons.pack(fill='x',pady=6)
+        for label,action in [('Add',self._edit_tile),('Edit',edit),('Remove',remove),('Up',lambda:move(-1)),('Down',lambda:move(1))]:ttk.Button(buttons,text=label,command=action,width=7).pack(side='left',padx=(0,3))
+        self.tile_tree.bind('<Double-1>',lambda e:edit());self._refresh_lists()
 
     def _calendar_tab(self):
         t=self.tab("Meeting style")
@@ -202,6 +305,9 @@ class SettingsWindow:
         self.color(t,4,"Orange warning",p+("warning_color",))
         self.color(t,5,"Red warning",p+("red_color",))
         self.color(t,6,"Critical panel",p+("critical_background",))
+        self.color(t,7,"Tomorrow and later",p+("future_day_color",))
+        for row,label,key in [(8,"Orange threshold (min)","warning_minutes"),(9,"Red threshold (min)","red_minutes"),(10,"Critical threshold (min)","critical_minutes")]:
+            self.field(t,row,label,("outlook",key),kind=int)
 
     def collect(self):
         cfg=copy.deepcopy(self.base)
@@ -226,9 +332,9 @@ class SettingsWindow:
             # Relative to currently configured thresholds rather than fixed colors.
             config=cfg["outlook"];selection=self.demo_stage.get().split(" · ")[0]
             minutes={"Normal":config["warning_minutes"]+15,"Orange":(config["warning_minutes"]+config["red_minutes"])/2,
-                     "Red":(config["red_minutes"]+config["critical_minutes"])/2,"Critical":config["critical_minutes"]*.7}[selection]
+                     "Red":(config["red_minutes"]+config["critical_minutes"])/2,"Critical":config["critical_minutes"]*.7,"Tomorrow":24*60}[selection]
             c=CalendarState("connected",(Meeting(now+timedelta(minutes=minutes),"Project review"),),12,"connected")
-            ns=NotificationState("connected",{"Telegram":AppState(3),"MAX":AppState(1),"eXpress":AppState(0)})
+            ns=NotificationState("connected",{m["id"]:AppState((3,1,0,2)[i%4]) for i,m in enumerate(cfg["notifications"]["messengers"])})
             frame=render(now,c,ns,cfg)
             self.photo=ImageTk.PhotoImage(frame)
             self.photo_label.configure(image=self.photo)
@@ -239,7 +345,8 @@ class SettingsWindow:
     def save(self):
         try:
             cfg=self.collect()
-            for app,tile in cfg["appearance"]["tiles"].items():
+            for tile in cfg["appearance"]["tiles"]:
+                app=tile["label"]
                 if tile["icon"]=="Custom":
                     if not tile["icon_file"] or not Path(tile["icon_file"]).is_file():
                         raise ValueError(f"{app}: choose an existing custom icon image.")

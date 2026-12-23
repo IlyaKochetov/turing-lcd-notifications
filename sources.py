@@ -11,7 +11,6 @@ from datetime import datetime, timedelta
 from typing import Any
 from win_helpers import clean_metadata, error_id, outlook_date, await_winrt
 
-APPS = ("Telegram", "MAX", "eXpress")
 
 
 @dataclass(frozen=True)
@@ -119,8 +118,13 @@ class CalendarWorker:
             print("Outlook inbox:", state.inbox_status, flush=True)
 
     def _run(self):
-        import pythoncom
-        pythoncom.CoInitialize()
+        try:
+            import pythoncom
+            pythoncom.CoInitialize()
+        except Exception as exc:
+            reason="error: "+error_id(exc)
+            self._set(CalendarState(reason,inbox_status=reason))
+            return
         namespace = None
         calendar_due = inbox_due = 0.0
         try:
@@ -193,30 +197,19 @@ def origin_host(value: str, host: str) -> bool:
 def identify(t: Toast, cfg: dict) -> str | None:
     name = t.app.strip().casefold()
     aid = t.app_id.strip().casefold()
-    explicit = {app for app in APPS if aid and aid in
-                {x.strip().casefold() for x in cfg.get("app_ids", {}).get(app, []) if x.strip()}}
-    if len(explicit) == 1:
-        return next(iter(explicit))
-    if len(explicit) > 1:
-        return None  # never assign shared identity arbitrarily
-
-    hosts = {"Telegram": "web.telegram.org", "MAX": "web.max.ru",
-             "eXpress": cfg.get("express_host", "")}
-    hints = set()
-    for app in APPS:
-        if name in {x.casefold() for x in cfg.get("app_names", {}).get(app, [])}:
-            hints.add(app)
-        if any(origin_host(value, hosts[app]) for value in (t.app, t.app_id, *t.lines)):
-            hints.add(app)
-    # Native application IDs can expose product names even when display name is generic.
-    # Do not use a loose 'max' substring in random Chrome-generated IDs.
-    if "telegram" in aid:
-        hints.add("Telegram")
-    if "express" in aid:
-        hints.add("eXpress")
-    if not browser_identity(t) and re.search(r"(?<![\w])max(?![\w])", aid):
-        hints.add("MAX")
-    return next(iter(hints)) if len(hints) == 1 else None
+    messengers=cfg.get("messengers", [])
+    explicit = {m['id'] for m in messengers if aid and aid in
+                {v.casefold() for v in m['app_ids']}}
+    if explicit:return next(iter(explicit)) if len(explicit)==1 else None
+    hints=set()
+    for m in messengers:
+        if name in {v.casefold() for v in m['app_names']}:
+            hints.add(m['id'])
+        if any(origin_host(value,host) for host in m['hosts'] for value in (t.app,t.app_id,*t.lines)):
+            hints.add(m['id'])
+        if not browser_identity(t) and any(v.casefold() in aid for v in m['id_contains']):
+            hints.add(m['id'])
+    return next(iter(hints)) if len(hints)==1 else None
 
 
 def toast_from_winrt(item: Any) -> Toast:
@@ -244,7 +237,7 @@ def toast_from_winrt(item: Any) -> Toast:
 
 
 def summarize(toasts: list[Toast], cfg: dict) -> NotificationState:
-    grouped: dict[str, list[Toast]] = {app: [] for app in APPS}
+    grouped: dict[str, list[Toast]] = {m["id"]: [] for m in cfg.get("messengers", [])}
     unknown_browser = 0
     for t in toasts:
         app = identify(t, cfg)
@@ -263,7 +256,7 @@ def summarize(toasts: list[Toast], cfg: dict) -> NotificationState:
 
 
 def unavailable(status: str) -> NotificationState:
-    return NotificationState(status, {a: AppState(0) for a in APPS})
+    return NotificationState(status, {})
 
 
 class Listener:
@@ -303,8 +296,9 @@ class Listener:
 
 def identity_rows(ts: list[Toast], cfg: dict) -> list[tuple[str,str,str,int]]:
     counts = {}
+    names={m["id"]:m["name"] for m in cfg.get("messengers",[])}
     for t in ts:
-        row = (identify(t, cfg) or ("unmapped browser" if browser_identity(t) else "other"),
+        row = (names.get(identify(t,cfg)) or ("unmapped browser" if browser_identity(t) else "other"),
                t.app, t.app_id)
         counts[row] = counts.get(row, 0) + 1
     return [(*row, amount) for row, amount in sorted(counts.items())]

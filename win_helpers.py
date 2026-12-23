@@ -11,6 +11,8 @@ def clean_metadata(value: Any) -> str:
 
 def error_id(exc: Exception) -> str:
     # Exceptions can contain private text; report type and numeric codes only.
+    if isinstance(exc, ModuleNotFoundError) and exc.name:
+        return f"ModuleNotFoundError ({clean_metadata(exc.name)})"
     code = getattr(exc, "hresult", None)
     if code is None:
         code = getattr(exc, "winerror", None)

@@ -9,7 +9,8 @@ from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageOps
-from sources import APPS, CalendarState, NotificationState
+from sources import CalendarState, NotificationState
+from config_model import INBOX_SOURCE
 
 SIZE=(480,320)
 BG="#101720"
@@ -21,7 +22,6 @@ GREEN="#3DDBAA"
 ORANGE="#FFB04B"
 RED="#FF6369"
 ACCENTS=("#41C2F3","#A9A1FF","#44D9AA","#73A9FF")
-TILES=(*APPS,"Inbox")
 ICON_STYLES=("Telegram","MAX","eXpress","Inbox","Bell","Message","Dot","Custom","None")
 # Contiguous regions cover every pixel even when tile widths change.
 REGIONS=((0,0,480,63),(0,63,480,170),(0,170,129,291),(129,170,244,291),
@@ -36,7 +36,7 @@ def appearance(config):
     base=appearance_defaults()
     override=(config or {}).get("appearance",{})
     return {"calendar":{**base["calendar"],**override.get("calendar",{})},
-            "tiles":{app:{**base["tiles"][app],**override.get("tiles",{}).get(app,{})} for app in TILES}}
+            "tiles":override.get("tiles",base["tiles"])}
 
 def tile_layout(visible):
     n=len(visible)
@@ -165,9 +165,9 @@ def render(now,cal:CalendarState,ns:NotificationState,config=None):
     meeting=next((m for m in cal.meetings if m.start>=now),None)
     if cal.status=="connected" and meeting:
         seconds=(meeting.start-now).total_seconds()
-        level=meeting_level(seconds,cfg)
+        level="future" if meeting.start.date()>now.date() else meeting_level(seconds,cfg)
         critical=level=="critical"
-        colour={"normal":calendar_style["normal_color"],"orange":calendar_style["warning_color"],"red":calendar_style["red_color"],"critical":"#FFFFFF"}[level]
+        colour={"normal":calendar_style["normal_color"],"orange":calendar_style["warning_color"],"red":calendar_style["red_color"],"critical":"#FFFFFF","future":calendar_style["future_day_color"]}[level]
         panel=calendar_style["critical_background"] if critical else PANEL
         d.rounded_rectangle((14,66,465,165),radius=12,fill=panel)
         d.rounded_rectangle((14,67,20,164),radius=3,fill="#FF8A97" if critical else colour)
@@ -184,16 +184,16 @@ def render(now,cal:CalendarState,ns:NotificationState,config=None):
                 ("Connecting…",MUTED) if cal.status=="starting" else ("Calendar unavailable",ORANGE)))
         txt(d,(31,108),text,25,colour,True,max_width=420)
 
-    visible=[app for app in TILES if acfg["tiles"][app]["enabled"]]
-    for app,x,x1 in tile_layout(visible):
-        tile=acfg["tiles"][app]
-        if app=="Inbox":
+    visible=[tile for tile in acfg["tiles"] if tile["enabled"]]
+    for tile,x,x1 in tile_layout(visible):
+        source=tile["source"]
+        if source==INBOX_SOURCE:
             connected=cal.inbox_status=="connected" and cal.inbox_unread is not None
             count=cal.inbox_unread or 0
             title=""
         else:
-            state=ns.apps.get(app)
-            connected=ns.status=="connected"
+            state=ns.apps.get(source)
+            connected=ns.status=="connected" and state is not None
             count=state.count if state else 0
             title=state.title if state else ""
         active=connected and count>0
@@ -218,4 +218,17 @@ def render(now,cal:CalendarState,ns:NotificationState,config=None):
     txt(d,(31,298),status,13,MUTED)
     if ncfg.get("show_unmapped_browser",False) and ns.unknown_browser:
         txt(d,(463,298),f"{ns.unknown_browser} unmapped browser alerts",13,ORANGE,anchor="rt",max_width=295)
+    return im
+
+
+def render_stopped(now):
+    """Clear stale private data when the dashboard exits normally."""
+    im=Image.new('RGB',SIZE,BG)
+    d=ImageDraw.Draw(im)
+    d.rounded_rectangle((202,57,278,123),radius=15,outline=DIM,width=3)
+    d.line((240,72,240,94),fill=ORANGE,width=5)
+    d.arc((221,77,259,113),start=-51,end=231,fill=ORANGE,width=4)
+    txt(d,(240,150),'Dashboard stopped',30,MUTED,True,anchor='mt',max_width=450)
+    txt(d,(240,200),'Monitoring is off',17,DIM,anchor='mt')
+    txt(d,(240,263),now.strftime('Stopped at %H:%M'),14,DIM,anchor='mt')
     return im

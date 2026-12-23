@@ -4,6 +4,7 @@ from __future__ import annotations
 import threading
 import time
 from dashboard import LCD
+from win_helpers import error_id
 
 
 class LCDWorker:
@@ -13,6 +14,7 @@ class LCDWorker:
         self.wake=threading.Event()
         self.stop_event=threading.Event()
         self.pending=None
+        self.shutdown_frame=None
         self.reconnect_requested=False
         self.status="Connecting" if cfg["enabled"] else "Disabled"
         self.thread=threading.Thread(target=self._run,daemon=True,name="LCD-writer")
@@ -45,9 +47,15 @@ class LCDWorker:
         lcd=None
         retry=0.0
         try:
-            while not self.stop_event.is_set():
+            while True:
                 self.wake.wait(.25)
                 self.wake.clear()
+                if self.stop_event.is_set():
+                    # No hardware reconnect during shutdown. The worker alone owns USB.
+                    if lcd is not None and self.shutdown_frame is not None:
+                        try:lcd.show(self.shutdown_frame)
+                        except Exception as exc:self._status(f"Shutdown display failed ({error_id(exc)})")
+                    break
                 with self.lock:
                     frame=self.pending
                     self.pending=None
@@ -68,13 +76,13 @@ class LCDWorker:
                         lcd=LCD(self.cfg)
                         self._status("Connected")
                     except Exception as exc:
-                        self._status(f"Unavailable ({type(exc).__name__})")
+                        self._status(f"Unavailable ({error_id(exc)})")
                         retry=time.monotonic()+15
                 if lcd is not None and frame is not None:
                     try:
                         lcd.show(frame)
                     except Exception as exc:
-                        self._status(f"Write failed ({type(exc).__name__})")
+                        self._status(f"Write failed ({error_id(exc)})")
                         try: lcd.close()
                         except Exception: pass
                         lcd=None
@@ -84,7 +92,10 @@ class LCDWorker:
                 try: lcd.close()
                 except Exception: pass
 
-    def close(self):
+    def close(self, final_frame=None):
+        self.shutdown_frame=final_frame
         self.stop_event.set()
         self.wake.set()
-        self.thread.join(timeout=3)
+        if self.thread.ident is not None:
+            self.thread.join(timeout=20 if final_frame is not None else 3)
+            if self.thread.is_alive():print('LCD shutdown timed out; final frame may not be displayed.',flush=True)

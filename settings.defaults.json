@@ -19,34 +19,57 @@
   },
   "notifications": {
     "poll_seconds": 1,
-    "express_host": "",
     "show_notification_titles": false,
-    "app_ids": {
-      "Telegram": [
-        "Telegram.TelegramDesktop"
-      ],
-      "MAX": [],
-      "eXpress": [
-        "ru.unlimitedtech.express.desktop"
-      ]
-    },
-    "app_names": {
-      "Telegram": [
-        "Telegram",
-        "Telegram Desktop"
-      ],
-      "MAX": [
-        "MAX",
-        "MAX Web"
-      ],
-      "eXpress": [
-        "eXpress",
-        "eXpress Desktop"
-      ]
-    },
-    "show_unmapped_browser": false
+    "show_unmapped_browser": false,
+    "messengers": [
+      {
+        "id": "Telegram",
+        "name": "Telegram",
+        "app_names": [
+          "Telegram",
+          "Telegram Desktop"
+        ],
+        "app_ids": [
+          "Telegram.TelegramDesktop"
+        ],
+        "hosts": [
+          "web.telegram.org"
+        ],
+        "id_contains": [
+          "telegram"
+        ]
+      },
+      {
+        "id": "MAX",
+        "name": "MAX",
+        "app_names": [
+          "MAX",
+          "MAX Web"
+        ],
+        "app_ids": [],
+        "hosts": [
+          "web.max.ru"
+        ],
+        "id_contains": []
+      },
+      {
+        "id": "eXpress",
+        "name": "eXpress",
+        "app_names": [
+          "eXpress",
+          "eXpress Desktop"
+        ],
+        "app_ids": [
+          "ru.unlimitedtech.express.desktop"
+        ],
+        "hosts": [],
+        "id_contains": [
+          "express"
+        ]
+      }
+    ]
   },
-  "schema_version": 3,
+  "schema_version": 4,
   "appearance": {
     "calendar": {
       "header": "NEXT MEETING",
@@ -55,10 +78,13 @@
       "normal_color": "#3DDBAA",
       "warning_color": "#FFB04B",
       "red_color": "#FF6369",
-      "critical_background": "#A51F30"
+      "critical_background": "#A51F30",
+      "future_day_color": "#9CAEC0"
     },
-    "tiles": {
-      "Telegram": {
+    "tiles": [
+      {
+        "id": "Telegram",
+        "source": "Telegram",
         "enabled": true,
         "label": "Telegram",
         "icon": "Telegram",
@@ -73,7 +99,9 @@
         "active_text": "Active alerts",
         "empty_text": "No alerts"
       },
-      "MAX": {
+      {
+        "id": "MAX",
+        "source": "MAX",
         "enabled": true,
         "label": "MAX",
         "icon": "MAX",
@@ -88,7 +116,9 @@
         "active_text": "Active alerts",
         "empty_text": "No alerts"
       },
-      "eXpress": {
+      {
+        "id": "eXpress",
+        "source": "eXpress",
         "enabled": true,
         "label": "eXpress",
         "icon": "eXpress",
@@ -103,7 +133,9 @@
         "active_text": "Active alerts",
         "empty_text": "No alerts"
       },
-      "Inbox": {
+      {
+        "id": "Inbox",
+        "source": "outlook_inbox",
         "enabled": true,
         "label": "Inbox",
         "icon": "Inbox",
@@ -118,6 +150,6 @@
         "active_text": "Unread mail",
         "empty_text": "No unread"
       }
-    }
+    ]
   }
 }

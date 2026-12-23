@@ -2,7 +2,7 @@
 
 A local Windows tray dashboard for a 3.5-inch Turing Smart Screen (480 × 320 landscape).
 
-It displays your next Outlook calendar appointment, actual unread Inbox count, and active Telegram, MAX and eXpress desktop/web notifications. No messenger API keys, bots, cloud services or message-body storage are required.
+It displays your next Outlook calendar appointment, actual unread Inbox count, and active Windows notifications for any configured messenger (Telegram, MAX and eXpress are initial defaults). No messenger API keys, bots, cloud services or message-body storage are required.
 
 ![Example dashboard](demo.png)
 
@@ -19,7 +19,7 @@ A Start menu shortcut is created in the current user's profile. Closing the dash
 
 ### Portable Windows build
 
-A Windows build workflow creates a ZIP containing a GUI executable and its supporting libraries. Download the ZIP from [Releases](https://github.com/IlyaKochetov/turing-lcd-notifications/releases) if a build has been published, extract it, and launch **Turing Dashboard.exe**. No separate Python or pip installation is needed for the bundled build. You can also build locally using `build-windows.ps1`.
+A Windows build workflow creates a ZIP containing a GUI executable and its supporting libraries. Download the ZIP from [Releases](https://github.com/IlyaKochetov/turing-lcd-notifications/releases) if a build has been published, extract it, and launch **Turing Dashboard.exe**. No separate Python or pip installation is needed for the bundled build. The release workflow tests the actual packaged LCD and COM imports before publishing. You can also build locally using `build-windows.ps1`.
 
 ## Configure entirely in the app
 
@@ -28,12 +28,12 @@ Open **Settings** from the tray or preview window.
 | Tab | Controls |
 | --- | --- |
 | LCD | Hardware revision, COM port, orientation, brightness, physical LCD enable, reset |
-| Outlook | Calendar and Inbox, polling, subject privacy, all meeting warning thresholds |
-| Messengers | Polling, app names, AUMIDs, eXpress hostname, mapping observed Windows notification sources |
-| Tiles | Enable/disable tiles, labels, built-in or local custom icons, colors, active/empty status text, individual font sizes |
-| Meeting style | Calendar headings, empty state, alert colors |
+| Outlook | Calendar and Inbox, polling, subject privacy |
+| Messengers | Add, edit or remove any messenger; polling, app names, AUMIDs, website hostnames, observed-source mapping |
+| Tiles | Add, edit, remove or reorder tiles; select any messenger or Inbox as source; up to four enabled; custom icons, text, colors, font sizes |
+| Meeting style | Calendar headings, empty state, warning thresholds, alert colors including tomorrow/later |
 
-The editor includes a live sample preview. Appearance and source mapping changes apply without restarting. Changing LCD or Outlook worker settings requires a restart.
+The editor includes a live sample preview. Appearance and source mapping changes apply without restarting. Changing LCD or Outlook worker settings requires a restart. Existing v1–v3 source mappings and tile appearance migrate automatically.
 
 The app saves local settings to `settings.json` in its own folder. It merges missing fields from defaults, so upgrading an existing source installation preserves custom settings and the virtual environment. The public defaults do not contain machine-specific web-app AUMIDs.
 
@@ -45,13 +45,13 @@ The app saves local settings to `settings.json` in its own folder. It merges mis
 - The Inbox tile uses the default classic Outlook Inbox's `UnReadItemCount` property, excluding subfolders. The calendar comes from the default Outlook calendar and includes recurring appointments.
 - Notification titles are off by default. When on, an application's first title field may include a sender, chat title or text preview. The dashboard does not store message bodies.
 
-Default meeting warnings: orange at 30 minutes, red at 15 minutes, solid red panel with seconds countdown at 1 minute. No flashing. Messenger polling is 1 second, Inbox polling is 3 seconds, calendar polling is 30 seconds.
+Default meeting warnings: orange at 30 minutes, red at 15 minutes, solid red panel with seconds countdown at 1 minute. Tomorrow and later meetings are grey until the meeting day. No flashing. Messenger polling is 1 second, Inbox polling is 3 seconds, calendar polling is 30 seconds.
 
 ## LCD and performance
 
 Default: HW revision A, automatic COM detection, landscape, brightness 25%. Confirm your revision against the [hardware guide](https://github.com/mathoudebine/turing-smart-screen-python/wiki/Hardware-revisions). Revision A is the common USBMONITOR_3_5.
 
-The LCD writer is separate from the UI and notification collector. It sends only exact changed-pixel rectangles; during slow USB writes intermediate render frames are replaced by the latest available frame. First full-screen refresh can take several seconds. The LCD must not be used by another process.
+The LCD writer is separate from the UI and notification collector. It sends only exact changed-pixel rectangles; during slow USB writes intermediate render frames are replaced by the latest available frame. First full-screen refresh can take several seconds. The LCD must not be used by another process. Tray Exit writes a stopped screen before closing the USB connection; hiding the window keeps monitoring. Forced termination or unplugging cannot reliably update the display.
 
 ## Troubleshooting
 
